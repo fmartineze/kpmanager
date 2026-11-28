@@ -59,6 +59,7 @@ export function WatchDialog({ onClose, onAdd, onRescan, onCheck }: Props) {
   return (
     <Modal
       title={t("watch.title")}
+      command="watch ls"
       subtitle={t("watch.sub")}
       icon={<IconFolder className="s16" />}
       onClose={onClose}

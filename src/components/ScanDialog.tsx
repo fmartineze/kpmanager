@@ -94,6 +94,7 @@ export function ScanDialog({ onClose, onImported, rescan }: Props) {
   return (
     <Modal
       title={rescan ? t("scan.titleRescan") : t("scan.titleAdd")}
+      command="vault scan --recursive"
       subtitle={t("scan.sub")}
       icon={<IconFolder className="s16" />}
       onClose={onClose}

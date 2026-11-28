@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Vault } from "../api";
 import { useT } from "../i18n";
-import { IconCheck, IconEdit, IconFolder, IconPlus, IconSearch, IconStar } from "./Icons";
+import { Avatar, mix, pad2, reducedMotion } from "./Console";
+import { IconEdit, IconStar } from "./Icons";
 
 export type OpenState = { id: string; phase: "opening" | "done" } | null;
 
@@ -12,95 +13,128 @@ interface Props {
   /** Etiqueta activa en el filtro (null = todas). */
   tag: string | null;
   opening: OpenState;
-  /** Fila resaltada por el teclado (-1 = ninguna). */
+  /** Fila seleccionada (la sigue ↑ ↓ y el ratón). */
   cursor: number;
+  onCursor: (i: number) => void;
   onToggleFavorite: (v: Vault) => void;
   onOpen: (v: Vault) => void;
   /** Abre directamente en KeePassXC (Shift+Enter o Shift+clic). */
   onOpenKeepass: (v: Vault) => void;
   onEdit: (v: Vault) => void;
   onAdd: () => void;
-  onFolders: () => void;
+  onScan: () => void;
+  onClear: () => void;
 }
 
-const initial = (s: string) => (s.trim()[0] ?? "?").toUpperCase();
-
-/** Mismo cliente, mismo color de avatar. */
-const hue = (s: string) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 6;
-
-export function VaultList({ vaults, total, query, tag, opening, cursor, onToggleFavorite, onOpen, onOpenKeepass, onEdit, onAdd, onFolders }: Props) {
-  const t = useT();
-
-  // Mantiene visible la fila resaltada al moverse con las flechas.
+/**
+ * Progreso de la apertura. Va atado al proceso real, que no informa de su avance: sube deprisa al principio y se
+ * frena antes del 100 % (indeterminado en la práctica) hasta que el proceso termina.
+ */
+function useOpeningProgress(active: boolean): number {
+  const [p, setP] = useState(0);
   useEffect(() => {
-    if (cursor >= 0) document.querySelector(`[data-idx="${cursor}"]`)?.scrollIntoView({ block: "nearest" });
+    if (!active) {
+      setP(0);
+      return;
+    }
+    const t0 = Date.now();
+    const id = window.setInterval(() => setP(Math.min(0.94, 1 - Math.exp(-(Date.now() - t0) / 700))), 45);
+    return () => window.clearInterval(id);
+  }, [active]);
+  return p;
+}
+
+const ASCII = "┌──────────────┐\n│  ∅   .kdbx   │\n└──────────────┘";
+
+export function VaultList({ vaults, total, query, tag, opening, cursor, onCursor, onToggleFavorite, onOpen, onOpenKeepass, onEdit, onAdd, onScan, onClear }: Props) {
+  const t = useT();
+  const listRef = useRef<HTMLDivElement>(null);
+  const prog = useOpeningProgress(opening?.phase === "opening");
+
+  // Mantiene visible la fila seleccionada al moverse con las flechas.
+  useEffect(() => {
+    if (cursor >= 0) listRef.current?.querySelector(`[data-idx="${cursor}"]`)?.scrollIntoView({ block: "nearest" });
   }, [cursor]);
 
   if (total === 0) {
     return (
       <div className="empty">
-        <div className="empty-art"><IconFolder /></div>
+        <pre className="ascii glow" aria-hidden="true">{ASCII}</pre>
         <h2>{t("list.emptyTitle")}</h2>
-        <p>{t("list.emptyText")}</p>
-        <div className="stack">
-          <button className="btn btn-primary" onClick={onAdd}><IconPlus /> {t("list.addVault")}</button>
-          <button className="btn btn-secondary" onClick={onFolders}><IconFolder /> {t("list.addFolder")}</button>
+        <p className="lede">{t("c.emptyText")}</p>
+        <div className="btns">
+          <button className="btn pri" onClick={onAdd}><span className="kh">N</span>{t("c.addVault")}</button>
+          <button className="btn" onClick={onScan}><span className="kh">S</span>{t("c.scanFolder")}</button>
         </div>
       </div>
     );
   }
   if (vaults.length === 0) {
     return (
-      <div className="empty">
-        <div className="empty-art neutral"><IconSearch /></div>
-        <h2>{t("list.noResults")}</h2>
-        <p>{query.trim() ? t("list.noResultsText", { q: query.trim() }) : t("list.noResultsTag", { tag: tag ?? "" })}</p>
+      <div className="list">
+        <div className="nores">
+          <span className="e">{t("c.noMatch")}</span>
+          <span>{query.trim() ? t("c.noMatchQ", { q: query.trim() }) : t("c.noMatchTag", { tag: tag ?? "" })}</span>
+          <button onClick={onClear}>{t("c.clearEsc")}</button>
+        </div>
       </div>
     );
   }
   return (
-    <div className="list">
+    <div className="list" role="listbox" aria-label={t("c.listLabel")} ref={listRef}>
       {vaults.map((v, i) => {
         const phase = opening?.id === v.id ? opening.phase : null;
-        const cls = phase === "opening" ? "is-opening" : phase === "done" ? "is-open" : opening ? "is-disabled" : i === cursor ? "is-focus" : "";
+        const sel = i === cursor && !opening;
+        const cls = phase === "opening" ? "opening" : phase === "done" ? "open" : opening ? "off" : sel ? "sel" : "";
+        let label = v.client;
+        if (phase === "opening" && !reducedMotion()) {
+          const [a, b] = mix(v.client, Math.floor(prog * v.client.length));
+          label = a + b;
+        }
         return (
           <div
             key={v.id}
             data-idx={i}
-            className={`row ${cls}`}
-            style={{ animation: "kp-fade-up var(--kp-dur-base) var(--kp-ease-out) backwards", animationDelay: `${Math.min(i, 12) * 22}ms` }}
+            className={`r ${cls}`}
+            role="option"
+            aria-selected={sel}
+            onMouseEnter={() => !opening && i !== cursor && onCursor(i)}
           >
-            <button className="row-main" onClick={(e) => (e.shiftKey ? onOpenKeepass(v) : onOpen(v))} disabled={!!opening} title={v.tags.length ? `${v.path}\n#${v.tags.join(" #")}` : v.path}>
-              <span className={`avatar av-${hue(v.client)}`}>{phase === "done" ? <IconCheck className="s16" /> : initial(v.client)}</span>
-              <span className="row-name">{v.client}</span>
-              {v.tags.length > 0 && !phase && (
+            <button
+              className="rm"
+              onClick={(e) => (e.shiftKey ? onOpenKeepass(v) : onOpen(v))}
+              disabled={!!opening}
+              aria-label={t("c.openAria", { name: v.client })}
+              title={v.tags.length ? `${v.path}\n#${v.tags.join(" #")}` : v.path}
+            >
+              <span className="car" aria-hidden="true">▸</span>
+              <Avatar name={v.client} />
+              <span className="nm">{label}</span>
+              {v.tags.length > 0 && !phase && !sel && (
                 <span className="row-tags">
                   {/* Solo la primera: con más, el nombre del cliente (lo importante) se recortaría demasiado */}
                   <span className="tag-badge">{v.tags[0]}</span>
                   {v.tags.length > 1 && <span className="tag-badge more">+{v.tags.length - 1}</span>}
                 </span>
               )}
-              {phase && (
-                <span className={`row-status ${phase === "done" ? "ok" : ""}`}>
-                  {phase === "opening" ? <span className="spin" /> : <IconCheck className="s14" />}
-                  {phase === "opening" ? t("list.opening") : t("list.opened")}
-                </span>
-              )}
+              {phase === "opening" && <span className="st">{pad2(Math.round(prog * 100))}%</span>}
+              {phase === "done" && <span className="st glow">{t("c.opened")}</span>}
+              {sel && <span className="hint">{t("c.open")}</span>}
             </button>
             <button
-              className={`row-edit fav ${v.favorite ? "on" : ""}`}
-              onClick={() => onToggleFavorite(v)}
+              className={`ed fav ${v.favorite ? "on" : ""}`}
+              onClick={(e) => { e.stopPropagation(); onToggleFavorite(v); }}
               aria-label={v.favorite ? t("list.favRemove", { name: v.client }) : t("list.favAdd", { name: v.client })}
               aria-pressed={v.favorite}
               title={v.favorite ? t("list.favTitleOff") : t("list.favTitle")}
               disabled={!!opening}
             >
-              <IconStar className="s16" />
+              <IconStar />
             </button>
-            <button className="row-edit" onClick={() => onEdit(v)} aria-label={t("list.editAria", { name: v.client })} title={t("list.edit")} disabled={!!opening}>
-              <IconEdit className="s16" />
+            <button className="ed" onClick={(e) => { e.stopPropagation(); onEdit(v); }} aria-label={t("list.editAria", { name: v.client })} title={t("list.edit")} disabled={!!opening}>
+              <IconEdit />
             </button>
-            {phase === "opening" && <span className="row-progress" />}
+            {phase === "opening" && <span className="pbar" style={{ width: `${Math.round(prog * 100)}%` }} />}
           </div>
         );
       })}

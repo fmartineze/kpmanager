@@ -98,6 +98,7 @@ export function VaultForm({ vault, onClose, onSaved, allTags }: Props) {
   return (
     <Modal
       title={vault ? t("form.titleEdit") : t("form.titleNew")}
+      command={vault ? "vault edit" : "vault add"}
       subtitle={vault ? vault.client : t("form.subNew")}
       icon={vault ? <IconEdit className="s16" /> : <IconPlus className="s16" />}
       onClose={onClose}

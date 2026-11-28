@@ -57,6 +57,7 @@ export function SyncDialog({ report, onClose, onDone }: Props) {
   return (
     <Modal
       title={t("sync.title")}
+      command="watch check"
       subtitle={t("sync.sub")}
       icon={<IconEye className="s16" />}
       onClose={onClose}

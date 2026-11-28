@@ -47,6 +47,7 @@ export function UpdateDialog({ release, current, onLater, onIgnore }: Props) {
   return (
     <Modal
       title={t("update.title")}
+      command="update check"
       subtitle={t("update.sub", { latest: release.version, current })}
       icon={<IconRefresh className="s16" />}
       onClose={onLater}

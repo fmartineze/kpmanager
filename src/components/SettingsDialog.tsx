@@ -309,6 +309,7 @@ export function SettingsDialog({ onClose, onPrefs, onReset, onImported }: Props)
   return (
     <Modal
       title={t("settings.title")}
+      command="config"
       icon={<IconSettings className="s16" />}
       onClose={onClose}
       tabs={tabs}
@@ -395,6 +396,9 @@ export function SettingsDialog({ onClose, onPrefs, onReset, onImported }: Props)
               {[
                 [t("settings.scList"), [
                   ["Ctrl F", t("settings.scSearch")],
+                  ["Ctrl N", t("settings.scAdd")],
+                  ["Ctrl ,", t("settings.scSettings")],
+                  ["Ctrl L", t("settings.scLock")],
                   ["↑ ↓", t("settings.scMove")],
                   ["Enter", t("settings.scBrowse")],
                   ["Shift Enter", t("settings.scKeepass")],

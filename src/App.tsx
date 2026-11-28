@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { api, errMsg, HelloStatus, Prefs, SyncReport, Vault, VaultTree } from "./api";
 import { listen } from "@tauri-apps/api/event";
-import { rich, setLanguagePref, translate, useLang, useT } from "./i18n";
+import { setLanguagePref, translate, useLang, useT } from "./i18n";
 import { setThemePref } from "./theme";
 import type { HelloMode } from "./helloPolicy";
 import { getVersion } from "@tauri-apps/api/app";
@@ -12,43 +12,38 @@ import { WatchDialog } from "./components/WatchDialog";
 import { UnlockScreen } from "./components/UnlockScreen";
 import { OpenState, VaultList } from "./components/VaultList";
 import { VaultBrowser } from "./components/VaultBrowser";
-import { KeyHints } from "./components/ui";
 import { VaultForm } from "./components/VaultForm";
 import { ScanDialog } from "./components/ScanDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { IconAlert, IconCheck, IconFolder, IconLock, IconMinus, IconPlus, IconSearch, IconSettings, IconShield, IconX } from "./components/Icons";
+import { Bar, Level, LogLine, LogPanel, now, pad2, StatusLine, ToastItem, Toasts, useCountdown } from "./components/Console";
+import { IconX } from "./components/Icons";
 
 const AUTO_LOCK_MS = 5 * 60 * 1000;
-const MIN_OPENING_MS = 900; // que el aviso "Abriendo…" se vea aunque el lanzamiento sea instantáneo
-const DONE_MS = 1100;
+const MIN_OPENING_MS = 900; // que la animación de apertura se perciba aunque el lanzamiento sea instantáneo
+const DONE_MS = 2200; // «ABIERTO ✓» y vuelta a normal
 
 const norm = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
 type Dialog = null | { kind: "form"; vault: Vault | null } | { kind: "scan"; rescan?: string } | { kind: "settings" } | { kind: "sync"; report: SyncReport } | { kind: "watch" } | { kind: "update"; release: Release };
-type Toast = { msg: string; kind: "ok" | "error"; key: number } | null;
 
-function Titlebar() {
-  const t = useT();
-  const win = getCurrentWindow();
-  return (
-    <div className="titlebar" data-tauri-drag-region>
-      <span className="tb-mark"><IconShield className="s14" /></span>
-      <span>KP Manager</span>
-      <span className="grow" />
-      <button className="tb-btn" onClick={() => win.minimize()} aria-label={t("app.minimize")}><IconMinus className="s14" /></button>
-      <button className="tb-btn close" onClick={() => win.close()} aria-label={t("app.close")}><IconX className="s14" /></button>
-    </div>
-  );
-}
-
-const Shell = ({ children }: { children: React.ReactNode }) => (
+const Shell = ({ path, children }: { path: string; children: React.ReactNode }) => (
   <div className="win app-win">
-    <Titlebar />
+    <span className="crt" aria-hidden="true" />
+    <Bar path={path} />
     {children}
   </div>
 );
+
+/** Botón de la barra de teclas: letra + acción; tooltip con el atajo completo. */
+function Key({ k, label, shortcut, pri, onClick }: { k: string; label: string; shortcut?: string; pri?: boolean; onClick: () => void }) {
+  return (
+    <button className={`k ${pri ? "pri" : ""}`} onClick={onClick}>
+      <kbd>{k}</kbd>{label}
+      {shortcut && <span className="tip">{shortcut}</span>}
+    </button>
+  );
+}
 
 export default function App() {
   const t = useT();
@@ -58,20 +53,23 @@ export default function App() {
   const [vaults, setVaults] = useState<Vault[]>([]);
   const [query, setQuery] = useState("");
   const [dialog, setDialog] = useState<Dialog>(null);
-  const [toast, setToast] = useState<Toast>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [log, setLog] = useState<LogLine[]>([]);
   const [opening, setOpening] = useState<OpenState>(null);
   const [hello, setHello] = useState<HelloStatus>({ supported: false, enabled: false });
   // Cuándo se pide Windows Hello solo: al arrancar sí; tras bloquear, solo al volver a la app (ver helloPolicy).
   const [helloMode, setHelloMode] = useState<HelloMode>("mount");
   const [prefs, setPrefs] = useState<Prefs>({ shortcut: null, minimizeToTray: false, closeToTray: true, lockOnHide: false, sortByName: false, theme: "system", language: "auto", checkUpdates: false, ignoredUpdate: null, clipboardClearSecs: 15, vaultIdleMinutes: 5, hideFromCapture: true, showVaultIcons: true, sshClient: "console", puttyPath: null });
-  // Fila resaltada para abrir con Enter; solo se muestra al buscar o tras usar las flechas.
+  // Fila seleccionada: la siguen ↑ ↓ y el ratón; Enter la abre.
   const [cursor, setCursor] = useState(0);
-  const [navigated, setNavigated] = useState(false);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
+  // KeePassXC con ruta configurada (si no, se detecta al abrir).
+  const [kpConfigured, setKpConfigured] = useState<boolean | null>(null);
   // Vault que se está navegando dentro de la app (en vez de abrirlo en KeePassXC).
   const [browse, setBrowse] = useState<{ vault: Vault; tree: VaultTree } | null>(null);
   const deferred = useDeferredValue(query);
   const searchRef = useRef<HTMLInputElement>(null);
+  const seq = useRef(0);
 
   // Las preferencias no son secretas y se leen aunque la app esté bloqueada: así la pantalla de
   // desbloqueo ya sale con el tema y el idioma elegidos.
@@ -89,6 +87,22 @@ export default function App() {
   useEffect(() => {
     api.setTrayLanguage(lang).catch(() => {});
   }, [lang]);
+
+  /** Línea en el panel «registro». */
+  const addLog = useCallback((lvl: Level, msg: string) => {
+    setLog((l) => [...l, { id: ++seq.current, t: now(), lvl, msg }].slice(-6));
+  }, []);
+
+  /** Aviso (y su línea en el registro). Se apilan; éxito 4 s, error 7 s. */
+  const showToast = useCallback(
+    (msg: string, kind: "ok" | "error" = "ok", extra?: Pick<ToastItem, "detail" | "action">) => {
+      const k: "ok" | "err" = kind === "error" ? "err" : "ok";
+      setToasts((ts) => [...ts, { id: ++seq.current, kind: k, msg, ...extra }].slice(-3));
+      addLog(k, extra?.detail ? `${msg} · ${extra.detail}` : msg);
+    },
+    [addLog],
+  );
+  const closeToast = useCallback((id: number) => setToasts((ts) => ts.filter((x) => x.id !== id)), []);
 
   // Aviso de versión nueva. Se comprueba al desbloquear y cada 24 h mientras la app siga abierta.
   // `checkUpdates` empieza en false hasta leer las preferencias, así que no se consulta nada antes de saber si está permitido.
@@ -122,12 +136,6 @@ export default function App() {
     };
   }, [phase, prefs.checkUpdates, appVersion]);
 
-  const showToast = useCallback((msg: string, kind: "ok" | "error" = "ok") => {
-    const key = Date.now();
-    setToast({ msg, kind, key });
-    window.setTimeout(() => setToast((t) => (t?.key === key ? null : t)), kind === "error" ? 7000 : 4000);
-  }, []);
-
   // Si el atajo global no se pudo registrar al arrancar (otra aplicación lo usa…), la app no tiene
   // consola donde avisar: se lo decimos al usuario una vez, nada más ver la pantalla principal.
   const shortcutWarned = useRef(false);
@@ -159,14 +167,36 @@ export default function App() {
     [showToast],
   );
 
+  /** Al entrar en la pantalla principal: lista, registro de arranque y revisión de carpetas. */
+  const entering = useRef(false);
+  const enter = useCallback(async () => {
+    // En desarrollo (React.StrictMode) los efectos se ejecutan dos veces: el registro no debe duplicarse.
+    if (entering.current) return;
+    entering.current = true;
+    window.setTimeout(() => (entering.current = false), 1000);
+    const list = await api.listVaults();
+    setVaults(list);
+    addLog("ok", translate("c.logSession"));
+    addLog("ok", translate("c.logLoaded", { n: list.length }));
+    try {
+      const s = await api.getSettings();
+      setKpConfigured(!!s.keepassxcPath);
+      addLog(s.keepassxcPath ? "ok" : "info", translate(s.keepassxcPath ? "c.logKp" : "c.logKpAuto"));
+    } catch {
+      setKpConfigured(null);
+    }
+    checkWatched();
+  }, [addLog, checkWatched]);
+
   useEffect(() => {
     api.status().then(async (s) => {
       setIsNew(!s.exists);
       if (!s.unlocked) setHello(await api.helloStatus().catch(() => ({ supported: false, enabled: false })));
       setPhase(s.unlocked ? "ready" : "locked");
-      if (s.unlocked) refresh().then(() => checkWatched());
+      if (s.unlocked) enter();
     });
-  }, [refresh, checkWatched]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Al volver a la ventana (máx. una vez cada 30 s) se revisan las carpetas en seguimiento.
   useEffect(() => {
@@ -189,10 +219,12 @@ export default function App() {
     setVaults([]);
     setQuery("");
     setTagFilter(null);
-    setNavigated(false);
+    setCursor(0);
     setDialog(null);
     setOpening(null);
     setBrowse(null); // Rust ya ha cerrado el vault; aquí se descarta lo que la interfaz tenía
+    setToasts([]);
+    setLog([]);
     setIsNew(false);
     setPhase("locked");
   }, []);
@@ -200,30 +232,45 @@ export default function App() {
   // Bloqueo automático por inactividad.
   useEffect(() => {
     if (phase !== "ready") return;
-    let t = window.setTimeout(lock, AUTO_LOCK_MS);
+    let tm = window.setTimeout(lock, AUTO_LOCK_MS);
     const reset = () => {
-      window.clearTimeout(t);
-      t = window.setTimeout(lock, AUTO_LOCK_MS);
+      window.clearTimeout(tm);
+      tm = window.setTimeout(lock, AUTO_LOCK_MS);
     };
     const events = ["mousemove", "keydown", "mousedown"] as const;
     events.forEach((e) => window.addEventListener(e, reset));
     return () => {
-      window.clearTimeout(t);
+      window.clearTimeout(tm);
       events.forEach((e) => window.removeEventListener(e, reset));
     };
   }, [phase, lock]);
+  const countdown = useCountdown(AUTO_LOCK_MS, phase === "ready");
 
-  // Ctrl/Cmd+F enfoca el buscador.
+  // Atajos de la pantalla principal: Ctrl+F buscar, Ctrl+N añadir, Ctrl+, ajustes, Ctrl+L bloquear.
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === "f") {
         e.preventDefault();
         searchRef.current?.focus();
+        return;
+      }
+      if (phase !== "ready" || browse || dialog) return;
+      if (k === "n") {
+        e.preventDefault();
+        setDialog({ kind: "form", vault: null });
+      } else if (k === ",") {
+        e.preventDefault();
+        setDialog({ kind: "settings" });
+      } else if (k === "l") {
+        e.preventDefault();
+        lock("manual");
       }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, []);
+  }, [phase, browse, dialog, lock]);
 
   // Preferencias (orden, atajo…): se recargan al desbloquear y al cerrar un diálogo (p. ej. Ajustes).
   useEffect(() => {
@@ -286,29 +333,31 @@ export default function App() {
     }
     return [...m.values()].sort((a, b) => b.n - a.n || a.label.localeCompare(b.label, undefined, { sensitivity: "base" }));
   }, [vaults]);
-  const allTags = useMemo(() => tagCounts.map((t) => t.label), [tagCounts]);
+  const allTags = useMemo(() => tagCounts.map((x) => x.label), [tagCounts]);
 
   // Si la etiqueta activa deja de existir (al editar o borrar clientes), se quita el filtro en vez de dejar la lista vacía.
   useEffect(() => {
-    if (tagFilter && !allTags.some((t) => t.toLowerCase() === tagFilter.toLowerCase())) setTagFilter(null);
+    if (tagFilter && !allTags.some((x) => x.toLowerCase() === tagFilter.toLowerCase())) setTagFilter(null);
   }, [allTags, tagFilter]);
 
   const filtered = useMemo(() => {
     const q = norm(deferred.trim());
-    const byTag = tagFilter ? sorted.filter((v) => v.tags.some((t) => t.toLowerCase() === tagFilter.toLowerCase())) : sorted;
+    const byTag = tagFilter ? sorted.filter((v) => v.tags.some((x) => x.toLowerCase() === tagFilter.toLowerCase())) : sorted;
     if (!q) return byTag;
-    return byTag.filter((v) => norm(v.client).includes(q) || norm(v.path).includes(q) || v.tags.some((t) => norm(t).includes(q)));
+    return byTag.filter((v) => norm(v.client).includes(q) || norm(v.path).includes(q) || v.tags.some((x) => norm(x).includes(q)));
   }, [sorted, deferred, tagFilter]);
 
-  // El cursor vuelve a la primera coincidencia al cambiar la búsqueda y nunca sale de la lista.
+  // La selección vuelve a la primera coincidencia al cambiar la búsqueda y nunca sale de la lista.
   useEffect(() => setCursor(0), [deferred, tagFilter]);
-  const cursorIdx = Math.min(cursor, filtered.length - 1);
+  const cursorIdx = Math.max(0, Math.min(cursor, filtered.length - 1));
 
   async function open(v: Vault) {
     setOpening({ id: v.id, phase: "opening" });
+    addLog("info", translate("c.logOpening", { name: v.client }));
     try {
       await Promise.all([api.openVault(v.id), sleep(MIN_OPENING_MS)]);
       setOpening({ id: v.id, phase: "done" });
+      addLog("ok", translate("c.logOpenedKp", { name: v.client }));
       await sleep(DONE_MS);
     } catch (e) {
       showToast(errMsg(e), "error");
@@ -323,8 +372,10 @@ export default function App() {
   async function browseVault(v: Vault) {
     if (v.openExternal || (!v.hasPassword && !v.keyfile)) return open(v);
     setOpening({ id: v.id, phase: "opening" });
+    addLog("info", translate("c.logOpening", { name: v.client }));
     try {
-      const [tree] = await Promise.all([api.openTree(v.id), sleep(250)]);
+      const [tree] = await Promise.all([api.openTree(v.id), sleep(600)]);
+      addLog("ok", translate("c.logOpenedApp", { name: v.client }));
       setBrowse({ vault: v, tree });
     } catch (e) {
       showToast(errMsg(e), "error");
@@ -335,9 +386,12 @@ export default function App() {
   }
 
   const closeBrowser = useCallback(() => {
-    setBrowse(null);
+    setBrowse((b) => {
+      if (b) addLog("info", translate("c.logClosed", { name: b.vault.client }));
+      return null;
+    });
     api.closeVault().catch(() => {});
-  }, []);
+  }, [addLog]);
 
   async function toggleFavorite(v: Vault) {
     const favorite = !v.favorite;
@@ -354,15 +408,14 @@ export default function App() {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       if (!filtered.length) return;
-      setNavigated(true);
       const step = e.key === "ArrowDown" ? 1 : -1;
-      setCursor((c) => (Math.min(c, filtered.length - 1) + step + filtered.length) % filtered.length);
+      setCursor((c) => Math.max(0, Math.min(filtered.length - 1, Math.min(c, filtered.length - 1) + step)));
     } else if (e.key === "Enter") {
       const v = filtered[cursorIdx];
       if (v && !opening) (e.shiftKey ? open(v) : browseVault(v));
-    } else if (e.key === "Escape" && query) {
+    } else if (e.key === "Escape" && (query || tagFilter)) {
       setQuery("");
-      setNavigated(false);
+      setTagFilter(null);
     }
   }
 
@@ -371,9 +424,9 @@ export default function App() {
     setBrowse(null);
     setVaults([]);
     setQuery("");
-    setNavigated(false);
     setDialog(null);
     setOpening(null);
+    setLog([]);
     setHello((h) => ({ ...h, enabled: false }));
     setHelloMode("return");
     setIsNew(true);
@@ -392,24 +445,25 @@ export default function App() {
     showToast(msg);
   };
 
-  if (phase === "loading") return <Shell>{null}</Shell>;
+  if (phase === "loading") return <Shell path="~/">{null}</Shell>;
   if (phase === "locked") {
     return (
-      <Shell>
+      <Shell path={isNew ? "~/init" : "~/lock"}>
         <UnlockScreen
-          key={helloMode + hello.enabled}
+          key={helloMode + hello.enabled + isNew}
           isNew={isNew}
           hello={hello.enabled}
           helloMode={helloMode}
+          version={appVersion}
           onLocation={async () => {
             const s = await api.status();
             setIsNew(!s.exists);
             setHello(await api.helloStatus().catch(() => ({ supported: false, enabled: false })));
           }}
           onUnlocked={async () => {
-            await refresh();
+            await enter();
+            setIsNew(false);
             setPhase("ready");
-            checkWatched();
           }}
         />
       </Shell>
@@ -418,10 +472,21 @@ export default function App() {
 
   const q = query.trim();
   const filtering = !!q || !!tagFilter;
+  const countText = filtering
+    ? t("c.countOf", { n: pad2(filtered.length), total: pad2(vaults.length) })
+    : t(vaults.length === 1 ? "c.countClient" : "c.countClients", { n: pad2(vaults.length) });
+
+  const statusLine = (screen: string) => (
+    <StatusLine screen={screen}>
+      <span className="sg">⏱ {countdown}</span>
+      {kpConfigured !== null && <span className={`sg ${kpConfigured ? "ok glow" : ""}`}>{kpConfigured ? "keepassxc ✓" : "keepassxc auto"}</span>}
+      <span className="sg b"><span className="d" style={{ color: "var(--kp-ok)" }} />{t("c.session")}</span>
+    </StatusLine>
+  );
 
   if (browse) {
     return (
-      <Shell>
+      <Shell path={`~/vault/${browse.vault.client}`}>
         <VaultBrowser
           vault={browse.vault}
           tree={browse.tree}
@@ -434,60 +499,39 @@ export default function App() {
           }}
           notify={showToast}
         />
-        {toast && (
-          <div className="toasts">
-            <div key={toast.key} className={`toast ${toast.kind === "error" ? "err" : "ok"}`} role="status">
-              <span className="toast-ic">{toast.kind === "error" ? <IconAlert className="s16" /> : <IconCheck className="s16" />}</span>
-              <div className="toast-txt">{toast.msg}</div>
-              <button className="btn btn-icon plain" onClick={() => setToast(null)} aria-label={t("toast.close")}><IconX className="s14" /></button>
-              <span className="toast-timer" />
-            </div>
-          </div>
-        )}
+        {statusLine("vault")}
+        <Toasts items={toasts} onClose={closeToast} />
       </Shell>
     );
   }
 
   return (
-    <Shell>
-      <div className="head">
-        <div className="search">
-          <IconSearch />
-          <input
-            ref={searchRef}
-            className="input-el"
-            type="text"
-            autoFocus
-            placeholder={t("search.placeholder")}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={onSearchKey}
-          />
-          {query ? (
-            <button className="clear" onClick={() => setQuery("")} aria-label={t("search.clear")}><IconX className="s14" /></button>
-          ) : (
-            <span className="hint">Ctrl F</span>
-          )}
-        </div>
-        <div className="meta">
-          <span className="count">
-            {filtering ? <>{rich(t("count.of", { n: `<b>${filtered.length}</b>`, total: vaults.length }))}</> : <>{rich(t(vaults.length === 1 ? "count.client" : "count.clients", { n: `<b>${vaults.length}</b>` }))}</>}
-          </span>
-          <div className="actions">
-            <button className="btn btn-icon accent" aria-label={t("tip.add")} onClick={() => setDialog({ kind: "form", vault: null })}>
-              <IconPlus /><span className="tip">{t("tip.add")}</span>
-            </button>
-            <button className="btn btn-icon" aria-label={t("tip.folders")} onClick={() => setDialog({ kind: "watch" })}>
-              <IconFolder /><span className="tip">{t("tip.folders")}</span>
-            </button>
-            <button className="btn btn-icon" aria-label={t("tip.settings")} onClick={() => setDialog({ kind: "settings" })}>
-              <IconSettings /><span className="tip end">{t("tip.settings")}</span>
-            </button>
-            <button className="btn btn-icon" aria-label={t("tip.lock")} onClick={() => lock("manual")}>
-              <IconLock /><span className="tip end">{t("tip.lock")}</span>
-            </button>
-          </div>
-        </div>
+    <Shell path="~/vaults">
+      <label className="pn srch">
+        <span className="lg">{t("c.search")}</span>
+        <span className="ps glow" aria-hidden="true">kp&gt;</span>
+        <span className="ps2" aria-hidden="true">find</span>
+        <span className="sr">{t("search.placeholder")}</span>
+        <input
+          ref={searchRef}
+          type="search"
+          autoFocus
+          placeholder={t("c.searchPh")}
+          value={query}
+          disabled={vaults.length === 0}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={onSearchKey}
+        />
+        {query ? (
+          <button className="tb" onClick={() => setQuery("")} aria-label={t("search.clear")}><IconX /></button>
+        ) : (
+          <span className="kb">CTRL F</span>
+        )}
+      </label>
+
+      <div className="pn lst">
+        <span className="lg">{t("c.vaults")}</span>
+        <span className="lg r"><b>{countText}</b></span>
         {tagCounts.length > 0 && (
           <div className="tagbar" role="group" aria-label={t("list.tagFilter")}>
             <button className={`tagchip ${tagFilter ? "" : "on"}`} aria-pressed={!tagFilter} onClick={() => setTagFilter(null)}>
@@ -503,25 +547,37 @@ export default function App() {
             })}
           </div>
         )}
+        <VaultList
+          vaults={filtered}
+          total={vaults.length}
+          query={query}
+          tag={tagFilter}
+          opening={opening}
+          cursor={cursorIdx}
+          onCursor={setCursor}
+          onToggleFavorite={toggleFavorite}
+          onOpen={browseVault}
+          onOpenKeepass={open}
+          onEdit={(v) => setDialog({ kind: "form", vault: v })}
+          onAdd={() => setDialog({ kind: "form", vault: null })}
+          onScan={() => setDialog({ kind: "scan" })}
+          onClear={() => {
+            setQuery("");
+            setTagFilter(null);
+            searchRef.current?.focus();
+          }}
+        />
       </div>
 
-      <VaultList
-        vaults={filtered}
-        total={vaults.length}
-        query={query}
-        tag={tagFilter}
-        opening={opening}
-        cursor={navigated || q ? cursorIdx : -1}
-        onToggleFavorite={toggleFavorite}
-        onOpen={browseVault}
-        onOpenKeepass={open}
-        onEdit={(v) => setDialog({ kind: "form", vault: v })}
-        onAdd={() => setDialog({ kind: "form", vault: null })}
-        onFolders={() => setDialog({ kind: "watch" })}
-      />
-      {filtered.length > 0 && !dialog && (
-        <KeyHints items={[["Shift+Enter", t("hint.keepass")]]} />
-      )}
+      <LogPanel lines={log} />
+
+      <div className="keys">
+        <Key k="N" label={t("c.keyAdd")} shortcut="Ctrl+N" pri onClick={() => setDialog({ kind: "form", vault: null })} />
+        <Key k="S" label={t("c.keyFolders")} onClick={() => setDialog({ kind: "watch" })} />
+        <Key k="," label={t("c.keySettings")} shortcut="Ctrl+," onClick={() => setDialog({ kind: "settings" })} />
+        <Key k="L" label={t("c.keyLock")} shortcut="Ctrl+L" onClick={() => lock("manual")} />
+      </div>
+      {statusLine("vaults")}
 
       {dialog?.kind === "form" && <VaultForm vault={dialog.vault} onClose={() => setDialog(null)} onSaved={saved} allTags={allTags} />}
       {dialog?.kind === "scan" && (
@@ -565,18 +621,19 @@ export default function App() {
         />
       )}
       {dialog?.kind === "sync" && <SyncDialog report={dialog.report} onClose={() => setDialog(null)} onDone={saved} />}
-      {dialog?.kind === "settings" && <SettingsDialog onClose={() => setDialog(null)} onPrefs={applyPrefs} onReset={resetDone} onImported={importedDone} />}
-
-      {toast && (
-        <div className="toasts">
-          <div key={toast.key} className={`toast ${toast.kind === "error" ? "err" : "ok"}`} role="status">
-            <span className="toast-ic">{toast.kind === "error" ? <IconAlert className="s16" /> : <IconCheck className="s16" />}</span>
-            <div className="toast-txt">{toast.msg}</div>
-            <button className="btn btn-icon plain" onClick={() => setToast(null)} aria-label={t("toast.close")}><IconX className="s14" /></button>
-            <span className="toast-timer" />
-          </div>
-        </div>
+      {dialog?.kind === "settings" && (
+        <SettingsDialog
+          onClose={() => {
+            setDialog(null);
+            api.getSettings().then((s) => setKpConfigured(!!s.keepassxcPath)).catch(() => {});
+          }}
+          onPrefs={applyPrefs}
+          onReset={resetDone}
+          onImported={importedDone}
+        />
       )}
+
+      <Toasts items={toasts} onClose={closeToast} />
     </Shell>
   );
 }

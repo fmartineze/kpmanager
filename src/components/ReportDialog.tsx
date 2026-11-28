@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, EntryRow, errMsg, Prefs, Vault } from "../api";
+import { api, entryName, EntryRow, errMsg, Prefs, Vault } from "../api";
 import { getLang, useT } from "../i18n";
 import { Modal } from "./Modal";
 import { IconReport } from "./Icons";
@@ -67,7 +67,8 @@ export function ReportDialog({ vault, rows, prefs, where, onClose, notify }: Pro
   return (
     <Modal
       title={t("report.title")}
-      subtitle={single ? rows[0].title || t("vault.untitled") : [vault.client, where].filter(Boolean).join(" › ")}
+      command="vault report"
+      subtitle={single ? entryName(rows[0]) || t("vault.untitled") : [vault.client, where].filter(Boolean).join(" › ")}
       icon={<IconReport className="s16" />}
       onClose={onClose}
       footer={footer}
@@ -94,8 +95,8 @@ export function ReportDialog({ vault, rows, prefs, where, onClose, notify }: Pro
                 <input type="checkbox" className="sr" checked={selected.has(r.id)} onChange={() => toggle(r.id)} />
                 <Box on={selected.has(r.id)} />
                 <span className="res-txt">
-                  <span className="res-name">{r.title || t("vault.untitled")}</span>
-                  {r.username && <span className="res-path">{r.username}</span>}
+                  <span className="res-name">{entryName(r) || t("vault.untitled")}</span>
+                  {r.username && r.title.trim() && <span className="res-path">{r.username}</span>}
                 </span>
               </label>
             ))}

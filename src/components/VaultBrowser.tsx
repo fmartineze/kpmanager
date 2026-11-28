@@ -1,12 +1,12 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { api, EntryDetail, EntryRow, errMsg, GroupNode, Prefs, Totp, Vault, VaultTree } from "../api";
+import { api, entryName, EntryDetail, EntryRow, errMsg, GroupNode, Prefs, Totp, Vault, VaultTree } from "../api";
 import { useT } from "../i18n";
 import {
-  IconAlert, IconBack, IconClock, IconCopy, IconDownload, IconExpand, IconExternal, IconEye, IconEyeOff, IconFolder, IconHome, IconPaperclip, IconReport, IconSearch, IconTerminal, IconX,
+  IconBack, IconClock, IconCopy, IconDownload, IconExpand, IconExternal, IconEye, IconEyeOff, IconHome, IconPaperclip, IconReport, IconTerminal, IconX,
 } from "./Icons";
 import { Markdown } from "./Markdown";
 import { Modal } from "./Modal";
-import { KeyHints, Note } from "./ui";
+import { Alert, KeyHints, Note } from "./ui";
 import { ReportDialog } from "./ReportDialog";
 import { VaultIcon } from "./VaultIcon";
 
@@ -78,12 +78,12 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
         .map((g): Item => ({ kind: "group", g }));
       const found = tree.entries
         .filter((e) => norm(e.title).includes(q) || norm(e.username).includes(q) || norm(e.url).includes(q) || e.tags.some((x) => norm(x).includes(q)))
-        .sort((a, b) => cmp(a.title, b.title))
+        .sort((a, b) => cmp(entryName(a), entryName(b)))
         .map((e): Item => ({ kind: "entry", e }));
       return [...groups, ...found];
     }
     const groups = tree.groups.filter((g) => g.parent === here && (showEmpty || filled.has(g.id))).sort((a, b) => cmp(a.name, b.name));
-    const entries = tree.entries.filter((e) => e.group === here).sort((a, b) => cmp(a.title, b.title));
+    const entries = tree.entries.filter((e) => e.group === here).sort((a, b) => cmp(entryName(a), entryName(b)));
     return [...groups.map((g): Item => ({ kind: "group", g })), ...entries.map((e): Item => ({ kind: "entry", e }))];
   }, [tree, here, deferred, showEmpty, filled]);
 
@@ -272,25 +272,40 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
             <IconExternal /><span className="tip end">{t("vault.openKeepass")}</span>
           </button>
         </div>
-        <div className="search">
-          <IconSearch />
-          <input ref={searchRef} className="input-el" type="text" autoFocus placeholder={t("vault.search")} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onKey} />
-          {query && <button className="clear" onClick={() => setQuery("")} aria-label={t("search.clear")}><IconX className="s14" /></button>}
-        </div>
       </div>
+      <label className="pn srch">
+        <span className="lg">{t("c.searchVault")}</span>
+        <span className="ps glow" aria-hidden="true">kp&gt;</span>
+        <span className="ps2" aria-hidden="true">grep</span>
+        <input ref={searchRef} type="search" autoFocus placeholder={t("vault.search")} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onKey} />
+        {query ? <button className="tb" onClick={() => setQuery("")} aria-label={t("search.clear")}><IconX /></button> : <span className="kb">CTRL F</span>}
+      </label>
 
+      <div className="pn lst vb-list">
+      <span className="lg">{t("c.entries")}</span>
+      <span className="lg r"><b>{String(items.length).padStart(2, "0")}</b></span>
       {items.length === 0 && !hiddenEmpty ? (
-        <div className="empty">
-          <div className="empty-art neutral">{query ? <IconSearch /> : <IconFolder />}</div>
-          <h2>{query ? t("list.noResults") : t("vault.emptyGroup")}</h2>
-          {query && <p>{t("list.noResultsText", { q: query.trim() })}</p>}
-        </div>
+        query ? (
+          <div className="list">
+            <div className="nores">
+              <span className="e">{t("c.noMatch")}</span>
+              <span>{t("c.noMatchQ", { q: query.trim() })}</span>
+              <button onClick={() => setQuery("")}>{t("c.clearEsc")}</button>
+            </div>
+          </div>
+        ) : (
+          <div className="empty">
+            <h2>{t("vault.emptyGroup")}</h2>
+          </div>
+        )
       ) : (
         <div className="list">
           {items.map((it, i) => {
             const isGroup = it.kind === "group";
-            const title = (isGroup ? it.g.name : it.e.title) || t("vault.untitled");
-            const sub = isGroup ? (query && it.g.parent ? groupPath(it.g.parent) : "") : query ? [groupPath(it.e.group), it.e.username].filter(Boolean).join(" · ") : it.e.username;
+            const title = (isGroup ? it.g.name : entryName(it.e)) || t("vault.untitled");
+            // Sin título se muestra el usuario como nombre: no se repite debajo.
+            const user = !isGroup && it.e.title.trim() ? it.e.username : "";
+            const sub = isGroup ? (query && it.g.parent ? groupPath(it.g.parent) : "") : query ? [groupPath(it.e.group), user].filter(Boolean).join(" · ") : user;
             const icon = prefs.showVaultIcons ? (isGroup ? it.g.icon : it.e.icon) : null;
             return (
               <div key={isGroup ? it.g.id : it.e.id} data-idx={i} className={`row ${i === cur ? "is-focus" : ""}`}>
@@ -316,6 +331,7 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
           {hiddenEmpty > 0 && emptyNote}
         </div>
       )}
+      </div>
       {items.length > 0 && !link && !report && (
         <KeyHints
           items={[
@@ -345,6 +361,7 @@ function SshPasswordDialog({
   return (
     <Modal
       title={t(kind === "rdp" ? "vault.rdpPass" : "vault.sshPass")}
+      command={kind === "rdp" ? "rdp connect" : "ssh connect"}
       subtitle={`${kind === "rdp" ? "RDP" : "ssh"} ${target}`}
       icon={<IconTerminal className="s16" />}
       onClose={onCancel}
@@ -475,8 +492,8 @@ function LinkConfirm({
 
   return (
     <div className="link-confirm" role="alertdialog" aria-label={ask ?? t("vault.linkAsk")}>
-      <div className="alert alert-info">
-        <IconExternal className="s16" />
+      <div className="box-msg info">
+        <span className="tg">[ .. ]</span>
         <div>
           <div>{ask ?? t("vault.linkAsk")}</div>
           <div className="link-url">{url}</div>
@@ -761,7 +778,7 @@ function EntryView({ vault, row, prefs, groupName, custom, onBack, onHome, onLin
             <IconHome /><span className="tip">{t("vault.home")}</span>
           </button>
           <div className="vb-title">
-            <span className="vb-name">{row.title || t("vault.untitled")}</span>
+            <span className="vb-name">{entryName(row) || t("vault.untitled")}</span>
             <span className="crumbs"><span className="crumb on">{[vault.client, groupName].filter(Boolean).join(" › ")}</span></span>
           </div>
           <button className="btn btn-icon" onClick={onReport} aria-label={t("report.tip")}>
@@ -772,8 +789,8 @@ function EntryView({ vault, row, prefs, groupName, custom, onBack, onHome, onLin
       </div>
 
       <div className="detail">
-        {error && <div className="alert alert-err"><IconAlert className="s16" /><div>{error}</div></div>}
-        {!d && !error && <div className="detail-loading"><span className="spin lg" /></div>}
+        {error && <Alert kind="err">{error}</Alert>}
+        {!d && !error && <div className="detail-loading"><span className="spin big" /></div>}
         {d && (
           <>
             {d.username && text(t("vault.username"), d.username, "username")}

@@ -252,3 +252,6 @@ export const api = {
 };
 
 export const errMsg = errorText;
+
+/** Nombre que se muestra de una entrada: su título o, si no tiene, el usuario. Vacío si no hay ninguno. */
+export const entryName = (e: { title: string; username: string }) => e.title.trim() || e.username.trim();

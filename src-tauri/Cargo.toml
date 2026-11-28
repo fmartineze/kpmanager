@@ -1,6 +1,6 @@
 [package]
 name = "kpmanager"
-version = "0.3.9"
+version = "0.4.0"
 description = "Gestor de múltiples vaults de KeePassXC"
 authors = ["fmartineze"]
 license = "MIT"
