@@ -2,7 +2,7 @@
 
 **Español** · [English](README.en.md)
 
-<img src="design/icon.svg" width="120" alt="KP Manager" />
+<img src="design/icon.png" width="120" alt="KP Manager" />
 
 # KP Manager
 

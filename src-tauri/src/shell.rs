@@ -166,9 +166,8 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 show_main(tray.app_handle());
             }
         });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
+    // Icono propio de la bandeja: solo la calavera, que a 16–24 px se reconoce (el de la app lleva texto).
+    tray = tray.icon(tauri::include_image!("icons/tray.png"));
     tray.build(app)?;
     Ok(())
 }
