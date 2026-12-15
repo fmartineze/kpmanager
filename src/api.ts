@@ -225,15 +225,20 @@ export const api = {
   revealSecret: (id: string, entry: string, field: string) => invoke<string>("reveal_secret", { id, entry, field }),
   /** Copia desde Rust: el valor no pasa por la interfaz. */
   copySecret: (id: string, entry: string, field: string) => invoke<void>("copy_secret", { id, entry, field }),
+  /** Copia un texto elegido en la interfaz (p. ej. la contraseña de un fichero exportado), con el mismo
+   * borrado automático que un secreto del vault. */
+  copyText: (text: string) => invoke<void>("copy_text", { text }),
   /** Abre «Guardar como» en Rust; devuelve false si el usuario cancela. */
   saveAttachment: (id: string, entry: string, name: string) => invoke<boolean>("save_attachment", { id, entry, name }),
-  /** Exporta una carpeta (con todo su contenido) a un `.kdbx` nuevo propio; `title` nombra la carpeta de
-   * nivel superior dentro del fichero y sugiere el nombre de fichero. Devuelve false si se cancela el guardado. */
-  exportGroup: (id: string, group: string, title: string, password: string) =>
-    invoke<boolean>("export_group", { id, group, title, password }),
-  /** Exporta una sola entrada, suelta, a un `.kdbx` nuevo propio. */
-  exportEntry: (id: string, entry: string, title: string, password: string) =>
-    invoke<boolean>("export_entry", { id, entry, title, password }),
+  /** Exporta una carpeta (con todo su contenido) a un `.kdbx` nuevo propio: su carpeta de nivel superior
+   * se llama `vaultName` (para saber de qué vault viene sin abrirlo); `title` nombra la carpeta elegida
+   * (se conserva como subcarpeta si no es la raíz del vault) y sugiere el nombre de fichero. Devuelve
+   * false si se cancela el guardado. */
+  exportGroup: (id: string, group: string, vaultName: string, title: string, password: string) =>
+    invoke<boolean>("export_group", { id, group, vaultName, title, password }),
+  /** Exporta una sola entrada, suelta, a un `.kdbx` nuevo propio, dentro de una carpeta llamada `vaultName`. */
+  exportEntry: (id: string, entry: string, vaultName: string, title: string, password: string) =>
+    invoke<boolean>("export_entry", { id, entry, vaultName, title, password }),
   /** Copia desde Rust un informe de texto con las credenciales de esas entradas; devuelve cuántas incluye. */
   copyReport: (id: string, entries: string[], includeCustom: boolean, includeNotes: boolean, lang: string) =>
     invoke<number>("copy_report", { id, entries, includeCustom, includeNotes, lang }),

@@ -940,6 +940,15 @@ pub fn copy_report(
     Ok(entries.len())
 }
 
+/// Copia al portapapeles un texto elegido en la interfaz (p. ej. la contraseña de un fichero exportado,
+/// que no viene del vault): se trata igual que un secreto para heredar el borrado automático y quedar
+/// fuera del historial del portapapeles de Windows.
+#[tauri::command]
+pub fn copy_text(prefs: State<PrefsState>, clipboard: State<Clipboard>, text: String) -> Result<()> {
+    let secs = prefs.get().clipboard_clear_secs;
+    clipboard.copy_secret(&text, (secs > 0).then(|| std::time::Duration::from_secs(secs as u64)))
+}
+
 /// Guarda un adjunto. El diálogo «Guardar como» lo abre Rust: la ruta nunca la decide la interfaz.
 #[tauri::command]
 pub async fn save_attachment(
@@ -974,13 +983,14 @@ pub async fn export_group(
     session: State<'_, Session>,
     id: String,
     group: String,
+    vault_name: String,
     title: String,
     password: String,
 ) -> Result<bool> {
     use tauri_plugin_dialog::DialogExt;
     require_unlocked(&store)?;
     let password = Zeroizing::new(password);
-    let bytes = session.with(&id, |db| export::export_group(db, &group, &title, &password))?;
+    let bytes = session.with(&id, |db| export::export_group(db, &group, &vault_name, &password))?;
     let suggested = format!("{}.kdbx", attach::safe_file_name(&title));
     blocking(move || {
         let Some(target) = app.dialog().file().add_filter("KeePass", &["kdbx"]).set_file_name(&suggested).blocking_save_file() else {
@@ -1001,13 +1011,14 @@ pub async fn export_entry(
     session: State<'_, Session>,
     id: String,
     entry: String,
+    vault_name: String,
     title: String,
     password: String,
 ) -> Result<bool> {
     use tauri_plugin_dialog::DialogExt;
     require_unlocked(&store)?;
     let password = Zeroizing::new(password);
-    let bytes = session.with(&id, |db| export::export_entry(db, &entry, &password))?;
+    let bytes = session.with(&id, |db| export::export_entry(db, &entry, &vault_name, &password))?;
     let suggested = format!("{}.kdbx", attach::safe_file_name(&title));
     blocking(move || {
         let Some(target) = app.dialog().file().add_filter("KeePass", &["kdbx"]).set_file_name(&suggested).blocking_save_file() else {

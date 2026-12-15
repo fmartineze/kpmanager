@@ -125,6 +125,7 @@ pub fn run() {
             commands::reveal_secret,
             commands::copy_report,
             commands::copy_secret,
+            commands::copy_text,
             commands::save_attachment,
             commands::export_group,
             commands::export_entry,

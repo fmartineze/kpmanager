@@ -120,14 +120,18 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
     } else setEntry(it.e);
   };
 
-  // Retroceso sube un nivel y Enter abre la fila resaltada, estén o no en el cuadro de búsqueda
-  // (con el foco en un botón, Enter ya lo pulsa él). Con un diálogo encima no se toca nada.
+  // ↑ ↓ mueven el resaltado (tenga o no el foco el buscador), Retroceso sube un nivel, Enter abre la
+  // fila resaltada (con el foco en un botón, Enter ya lo pulsa él) y Mayús+E exporta la carpeta actual.
+  // Con un diálogo encima no se toca nada.
   useEffect(() => {
     if (entry || report || exportTarget || link) return;
     const h = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       const tag = el.tagName;
-      if (e.key === "Backspace" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && tag !== "TEXTAREA") {
+        e.preventDefault();
+        if (items.length) setCursor((c) => (Math.min(c, items.length - 1) + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length);
+      } else if (e.key === "Backspace" && !e.ctrlKey && !e.altKey && !e.metaKey) {
         // Dentro de un campo de texto con contenido, Retroceso sigue borrando.
         if ((tag === "INPUT" || tag === "TEXTAREA") && (el as HTMLInputElement).value) return;
         e.preventDefault();
@@ -138,6 +142,9 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
         e.preventDefault();
         if (e.shiftKey) onOpenKeepass();
         else pick(items[cur]);
+      } else if ((e.key === "e" || e.key === "E") && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && tag !== "INPUT" && tag !== "TEXTAREA" && !query) {
+        e.preventDefault();
+        setExportTarget({ target: { kind: "group", groupId: here, name: hereName }, where: groupPath(here) });
       }
     };
     window.addEventListener("keydown", h);
@@ -148,10 +155,7 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
   const escape = () => onBack();
 
   function onKey(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      if (items.length) setCursor((c) => (Math.min(c, items.length - 1) + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length);
-    } else if (e.key === "Enter") {
+    if (e.key === "Enter") {
       // Sin esto, al abrir una entrada el foco salta a su botón «Atrás» y el propio Enter lo activa.
       e.preventDefault();
       if (e.shiftKey) onOpenKeepass();
@@ -215,7 +219,7 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
     <ReportDialog vault={vault} rows={report.rows} where={report.where} prefs={prefs} onClose={() => setReport(null)} notify={notify} />
   );
   const exportDialog = exportTarget && (
-    <ExportDialog vault={vault} target={exportTarget.target} where={exportTarget.where} onClose={() => setExportTarget(null)} notify={notify} />
+    <ExportDialog vault={vault} target={exportTarget.target} prefs={prefs} where={exportTarget.where} onClose={() => setExportTarget(null)} notify={notify} />
   );
   // Entradas visibles ahora mismo (carpeta actual o resultados de la búsqueda): candidatas al informe.
   const visibleEntries = items.flatMap((it) => (it.kind === "entry" ? [it.e] : []));
@@ -361,6 +365,7 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
           items={[
             ...(path.length > 1 ? ([["Backspace", t("hint.up")]] as [string, string][]) : []),
             ["Shift+Enter", t("hint.keepass")],
+            ...(query ? [] : ([["Shift+E", t("hint.export")]] as [string, string][])),
           ]}
         />
       )}
@@ -612,6 +617,16 @@ function EntryView({ vault, row, prefs, groupName, custom, onBack, onHome, onLin
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [halt, onOpenKeepass]);
+
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (halt || e.defaultPrevented || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.key.toLowerCase() !== "e") return;
+      e.preventDefault();
+      onExport();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [halt, onExport]);
 
   // Campos navegables con ↑ ↓, en el orden en que se ven.
   const order = useMemo(() => {
@@ -905,7 +920,7 @@ function EntryView({ vault, row, prefs, groupName, custom, onBack, onHome, onLin
           items={
             fi && !fi.startsWith("att:")
               ? [["C", t("hint.copy")], ...(isSecretField(fi) ? ([["V", t(fi in shown ? "hint.hide" : "hint.reveal")]] as [string, string][]) : [])]
-              : [["Backspace", t("hint.back")], ["Esc", t("hint.home")], ["Shift+Enter", t("hint.keepass")]]
+              : [["Backspace", t("hint.back")], ["Esc", t("hint.home")], ["Shift+Enter", t("hint.keepass")], ["Shift+E", t("hint.export")]]
           }
         />
       )}

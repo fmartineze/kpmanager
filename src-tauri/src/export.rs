@@ -141,40 +141,72 @@ fn check_password(password: &str) -> Result<()> {
     Ok(())
 }
 
-/// Exporta `group_id` (y todo lo que contenga, recursivamente) a los bytes de un `.kdbx` nuevo,
-/// cifrado con `password`. `title` nombra la carpeta de nivel superior dentro del fichero exportado:
-/// lo decide la interfaz (el nombre de la carpeta, o el del cliente si se exporta la raíz del vault).
-pub fn export_group(src: &Database, group_id: &str, title: &str, password: &Zeroizing<String>) -> Result<Vec<u8>> {
+/// Pone a `target`, en `dest`, el icono (estándar o personalizado) que traiga `icon`. Sin icono no hace nada.
+fn apply_icon(dest: &mut Database, target: GroupId, icon: &Option<Icon>, src: &Database) {
+    let Some(icon) = icon else { return };
+    let mut cache = HashMap::new();
+    if let Some(mut g) = dest.group_mut(target) {
+        copy_icon(&mut g, Some(icon), src, &mut cache);
+    }
+}
+
+/// Exporta `group_id` (y todo lo que contenga, recursivamente) a los bytes de un `.kdbx` nuevo, cifrado
+/// con `password`. La carpeta de nivel superior del fichero exportado se llama como `vault_name`, para
+/// saber de qué vault viene el fichero sin tener que abrirlo. Si no se exporta la raíz del vault, la
+/// carpeta elegida se conserva como subcarpeta (con su propio nombre e icono) dentro de esa carpeta.
+pub fn export_group(src: &Database, group_id: &str, vault_name: &str, password: &Zeroizing<String>) -> Result<Vec<u8>> {
     check_password(password.as_str())?;
     let gid = parse_group_id(group_id)?;
-    let root_icon = src.group(gid).ok_or(AppError::NotFound)?.icon().cloned();
+    let group = src.group(gid).ok_or(AppError::NotFound)?;
+    let is_root = gid == src.root().id();
+    let group_icon = group.icon().cloned();
+    let group_name = (!is_root).then(|| clip(&group.name, MAX_ROW_TEXT));
 
     let mut dest = Database::new();
-    let dest_root = {
+    let outer_id = {
         let mut root = dest.root_mut();
         let mut g = root.add_group();
-        g.name = clip(title, MAX_ROW_TEXT);
+        g.name = clip(vault_name, MAX_ROW_TEXT);
         g.id()
     };
-    if let Some(icon) = &root_icon {
-        let mut cache = HashMap::new();
-        if let Some(mut g) = dest.group_mut(dest_root) {
-            copy_icon(&mut g, Some(icon), src, &mut cache);
-        }
-    }
+
+    let dest_root = if let Some(name) = group_name {
+        let Some(inner_id) = ({
+            let dp = dest.group_mut(outer_id);
+            dp.map(|mut dp| {
+                let mut inner = dp.add_group();
+                inner.name = name;
+                inner.id()
+            })
+        }) else {
+            return Err(AppError::NotFound);
+        };
+        apply_icon(&mut dest, inner_id, &group_icon, src);
+        inner_id
+    } else {
+        apply_icon(&mut dest, outer_id, &group_icon, src);
+        outer_id
+    };
+
     copy_tree(&mut dest, dest_root, src, gid);
     save_new(dest, password.as_str())
 }
 
-/// Exporta una sola entrada, suelta (sin la carpeta que la contenía), a los bytes de un `.kdbx` nuevo.
-pub fn export_entry(src: &Database, entry_id: &str, password: &Zeroizing<String>) -> Result<Vec<u8>> {
+/// Exporta una sola entrada, suelta, a los bytes de un `.kdbx` nuevo, dentro de una carpeta llamada
+/// como `vault_name` (igual que en `export_group`, para identificar de qué vault viene el fichero).
+pub fn export_entry(src: &Database, entry_id: &str, vault_name: &str, password: &Zeroizing<String>) -> Result<Vec<u8>> {
     check_password(password.as_str())?;
     let eid = parse_entry_id(entry_id)?;
     let e = src.entry(eid).ok_or(AppError::NotFound)?;
     let mut dest = Database::new();
+    let outer_id = {
+        let mut root = dest.root_mut();
+        let mut g = root.add_group();
+        g.name = clip(vault_name, MAX_ROW_TEXT);
+        g.id()
+    };
     let mut cache = HashMap::new();
-    let root_id = dest.root().id();
-    copy_entry(&mut dest, root_id, &e, &mut cache);
+    copy_entry(&mut dest, outer_id, &e, &mut cache);
     save_new(dest, password.as_str())
 }
 
@@ -216,17 +248,19 @@ mod tests {
     }
 
     #[test]
-    fn export_group_keeps_structure_and_secrets() {
+    fn export_group_wraps_in_vault_name_and_keeps_structure() {
         let db = sample();
         let gid = db.root().group_ids().next().unwrap().uuid().simple().to_string();
-        let bytes = export_group(&db, &gid, "Mi carpeta", &Zeroizing::new(OUT_PW.into())).unwrap();
+        let bytes = export_group(&db, &gid, "Mi vault", &Zeroizing::new(OUT_PW.into())).unwrap();
         let out = reopen(bytes);
 
         let root = out.root();
-        let top = root.groups().next().unwrap();
-        assert_eq!(top.name, "Mi carpeta");
-        assert!(top.entries().any(|e| e.get_title() == Some("Suelta")));
-        let sub = top.groups().find(|g| g.name == "Sub").unwrap();
+        let wrapper = root.groups().next().unwrap();
+        assert_eq!(wrapper.name, "Mi vault");
+        assert_eq!(root.groups().count(), 1);
+        let hosting = wrapper.groups().find(|g| g.name == "Hosting").unwrap();
+        assert!(hosting.entries().any(|e| e.get_title() == Some("Suelta")));
+        let sub = hosting.groups().find(|g| g.name == "Sub").unwrap();
         let panel = sub.entries().find(|e| e.get_title() == Some("Panel")).unwrap();
         assert_eq!(panel.get_password(), Some("SECRETO-123"));
         assert_eq!(panel.get(fields::USERNAME), Some("admin"));
@@ -236,7 +270,21 @@ mod tests {
     }
 
     #[test]
-    fn export_entry_is_standalone() {
+    fn export_group_at_vault_root_does_not_double_nest() {
+        let db = sample();
+        let root_id = db.root().id().uuid().simple().to_string();
+        let bytes = export_group(&db, &root_id, "Mi vault", &Zeroizing::new(OUT_PW.into())).unwrap();
+        let out = reopen(bytes);
+
+        let root = out.root();
+        assert_eq!(root.groups().count(), 1);
+        let wrapper = root.groups().next().unwrap();
+        assert_eq!(wrapper.name, "Mi vault");
+        assert!(wrapper.groups().any(|g| g.name == "Hosting"));
+    }
+
+    #[test]
+    fn export_entry_is_wrapped_in_vault_name() {
         let db = sample();
         let eid = db
             .root()
@@ -248,13 +296,16 @@ mod tests {
             .uuid()
             .simple()
             .to_string();
-        let bytes = export_entry(&db, &eid, &Zeroizing::new(OUT_PW.into())).unwrap();
+        let bytes = export_entry(&db, &eid, "Mi vault", &Zeroizing::new(OUT_PW.into())).unwrap();
         let out = reopen(bytes);
         let root = out.root();
-        let e = root.entries().next().unwrap();
+        assert_eq!(root.groups().count(), 1);
+        let wrapper = root.groups().next().unwrap();
+        assert_eq!(wrapper.name, "Mi vault");
+        assert_eq!(wrapper.groups().count(), 0);
+        let e = wrapper.entries().next().unwrap();
         assert_eq!(e.get_title(), Some("Panel"));
         assert_eq!(e.get_password(), Some("SECRETO-123"));
-        assert_eq!(root.groups().count(), 0);
     }
 
     #[test]
@@ -262,7 +313,7 @@ mod tests {
         let db = sample();
         let gid = db.root().group_ids().next().unwrap().uuid().simple().to_string();
         assert!(matches!(
-            export_group(&db, &gid, "x", &Zeroizing::new(String::new())),
+            export_group(&db, &gid, "Mi vault", &Zeroizing::new(String::new())),
             Err(AppError::Msg { code: "exportPasswordEmpty", .. })
         ));
     }
@@ -271,7 +322,7 @@ mod tests {
     fn unknown_ids_are_not_found() {
         let db = sample();
         let bad = uuid::Uuid::new_v4().simple().to_string();
-        assert!(export_group(&db, &bad, "x", &Zeroizing::new(OUT_PW.into())).is_err());
-        assert!(export_entry(&db, &bad, &Zeroizing::new(OUT_PW.into())).is_err());
+        assert!(export_group(&db, &bad, "Mi vault", &Zeroizing::new(OUT_PW.into())).is_err());
+        assert!(export_entry(&db, &bad, "Mi vault", &Zeroizing::new(OUT_PW.into())).is_err());
     }
 }

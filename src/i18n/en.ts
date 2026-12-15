@@ -503,6 +503,7 @@ export const en: Record<Key, string> = {
   "hint.back": "Back",
   "hint.home": "Home",
   "hint.keepass": "KeePassXC",
+  "hint.export": "Export",
   "vault.hintOpenUrl": "Open URL",
   "vault.linkOpen": "Open link",
   "vault.closedIdle": "Vault closed due to inactivity",

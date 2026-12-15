@@ -426,6 +426,7 @@ export const es = {
   "hint.back": "Volver",
   "hint.home": "Inicio",
   "hint.keepass": "KeePassXC",
+  "hint.export": "Exportar",
   "vault.hintOpenUrl": "Abrir URL",
   "vault.linkOpen": "Abrir enlace",
   "vault.closedIdle": "Vault cerrado por inactividad",
