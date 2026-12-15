@@ -227,6 +227,13 @@ export const api = {
   copySecret: (id: string, entry: string, field: string) => invoke<void>("copy_secret", { id, entry, field }),
   /** Abre «Guardar como» en Rust; devuelve false si el usuario cancela. */
   saveAttachment: (id: string, entry: string, name: string) => invoke<boolean>("save_attachment", { id, entry, name }),
+  /** Exporta una carpeta (con todo su contenido) a un `.kdbx` nuevo propio; `title` nombra la carpeta de
+   * nivel superior dentro del fichero y sugiere el nombre de fichero. Devuelve false si se cancela el guardado. */
+  exportGroup: (id: string, group: string, title: string, password: string) =>
+    invoke<boolean>("export_group", { id, group, title, password }),
+  /** Exporta una sola entrada, suelta, a un `.kdbx` nuevo propio. */
+  exportEntry: (id: string, entry: string, title: string, password: string) =>
+    invoke<boolean>("export_entry", { id, entry, title, password }),
   /** Copia desde Rust un informe de texto con las credenciales de esas entradas; devuelve cuántas incluye. */
   copyReport: (id: string, entries: string[], includeCustom: boolean, includeNotes: boolean, lang: string) =>
     invoke<number>("copy_report", { id, entries, includeCustom, includeNotes, lang }),

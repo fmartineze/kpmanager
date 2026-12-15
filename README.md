@@ -38,6 +38,7 @@ Si trabajas con muchos clientes y guardas las credenciales de cada uno en su pro
 - 🗂️ **Navega el vault sin abrir KeePassXC:** grupos, entradas con sus iconos, búsqueda, copiar usuario/contraseña/código TOTP, notas en **Markdown** y descarga de **adjuntos**. Solo lectura.
 - 🖥️ **SSH y Escritorio remoto con una tecla** desde la dirección de una entrada (consola o PuTTY), con puertos opcionales en campos personalizados.
 - 📤 **Informe para compartir:** copia en texto las credenciales de una entrada, o de las que elijas de una carpeta, para pegarlas en una herramienta de compartir secretos con enlaces que caducan (Password Pusher y similares). Con avisos de seguridad; sin pasar por el historial de Windows y con borrado automático del portapapeles.
+- 📦 **Exportar a un `.kdbx` nuevo:** una carpeta entera (con todo su contenido) o una entrada suelta, a un fichero propio e independiente protegido con la contraseña que elijas, con sugerencias de contraseñas memorables.
 - ⭐ **Favoritos y recientes:** fija arriba los clientes que más usas; el resto se ordena por último uso (o alfabéticamente).
 - 📁 **Importar carpetas enteras:** el cliente toma el nombre de la carpeta que contiene el `.kdbx`. Sin duplicados.
 - 🏷️ **Etiquetas** («Hosting», «Contabilidad»…) para agrupar clientes y filtrar la lista con un clic; también se buscan.
@@ -83,6 +84,8 @@ Linux y macOS no están disponibles todavía; el código está preparado para el
 Escribe parte del nombre del cliente y pulsa **Enter** (o haz clic en su fila): el vault se abre **dentro de la app**, con sus grupos y entradas. Si el cliente no tiene contraseña ni keyfile guardadas, se abre directamente en KeePassXC. Con **Mayús + Enter** (o el botón «Abrir en KeePassXC» dentro del vault) se abre siempre en KeePassXC, ya desbloqueado.
 
 Dentro del vault: `↑` `↓` y **Enter** para moverte y abrir, **Retroceso** para subir un nivel y **Esc** para volver a la lista de clientes (también hay un botón de inicio). La búsqueda incluye carpetas y entradas. Las entradas sin título se muestran con su usuario. En cada entrada (o desde la carpeta, eligiendo cuáles) puedes generar un **informe para compartir**: aparece un aviso para que lo envíes con una herramienta de secretos con enlace que caduque y no por correo ni chat. En cada entrada puedes **copiar** el usuario, la contraseña, el código de un solo uso (TOTP) o las notas, **mostrar** la contraseña unos segundos, abrir la dirección (se te muestra el enlace real antes) y **guardar los adjuntos**. Las notas se leen como **Markdown** (puedes cambiar a texto plano). Es de solo lectura: para editar, abre el vault en KeePassXC.
+
+También puedes **exportar** una carpeta entera (con todo su contenido) o una entrada suelta a un `.kdbx` nuevo e independiente: se te pide una contraseña propia para protegerlo (con sugerencias de contraseñas memorables para elegir), distinta de la de este vault.
 
 **Dentro de una entrada** también se maneja con el teclado: `↑` `↓` recorren los campos y una línea al pie muestra las acciones disponibles. Con un campo resaltado, **C** lo copia y **V** muestra u oculta la contraseña; **Enter** abre las notas ampliadas (Markdown o texto) o, sobre la dirección, abre el enlace; **Mayús + Enter** abre el vault en KeePassXC.
 

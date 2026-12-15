@@ -4,6 +4,7 @@ mod clipboard;
 mod commands;
 mod crypto;
 mod error;
+mod export;
 mod hello;
 mod keepass;
 mod model;
@@ -125,6 +126,8 @@ pub fn run() {
             commands::copy_report,
             commands::copy_secret,
             commands::save_attachment,
+            commands::export_group,
+            commands::export_entry,
             commands::open_link,
             commands::ssh_target,
             commands::open_ssh,

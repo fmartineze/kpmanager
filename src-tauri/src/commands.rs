@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 use crate::backup;
 use crate::crypto::Keys;
 use crate::error::{AppError, Result};
+use crate::export;
 use crate::hello::{self, Hello};
 use crate::keepass;
 use crate::prefs::{LANGUAGES, Prefs, PrefsState, THEMES};
@@ -959,6 +960,61 @@ pub async fn save_attachment(
         };
         let path = target.into_path().map_err(|_| AppError::msg("io"))?;
         attach::write_attachment(&path, &data)?;
+        Ok(true)
+    })
+    .await
+}
+
+/// Exporta una carpeta (con todo su contenido, recursivamente) a un fichero `.kdbx` nuevo y propio,
+/// cifrado con `password`. El vault de origen no se toca; el cuadro «Guardar como» lo abre Rust.
+#[tauri::command]
+pub async fn export_group(
+    app: tauri::AppHandle,
+    store: State<'_, Store>,
+    session: State<'_, Session>,
+    id: String,
+    group: String,
+    title: String,
+    password: String,
+) -> Result<bool> {
+    use tauri_plugin_dialog::DialogExt;
+    require_unlocked(&store)?;
+    let password = Zeroizing::new(password);
+    let bytes = session.with(&id, |db| export::export_group(db, &group, &title, &password))?;
+    let suggested = format!("{}.kdbx", attach::safe_file_name(&title));
+    blocking(move || {
+        let Some(target) = app.dialog().file().add_filter("KeePass", &["kdbx"]).set_file_name(&suggested).blocking_save_file() else {
+            return Ok(false);
+        };
+        let path = target.into_path().map_err(|_| AppError::msg("io"))?;
+        std::fs::write(&path, &bytes)?;
+        Ok(true)
+    })
+    .await
+}
+
+/// Exporta una sola entrada, suelta, a un fichero `.kdbx` nuevo y propio.
+#[tauri::command]
+pub async fn export_entry(
+    app: tauri::AppHandle,
+    store: State<'_, Store>,
+    session: State<'_, Session>,
+    id: String,
+    entry: String,
+    title: String,
+    password: String,
+) -> Result<bool> {
+    use tauri_plugin_dialog::DialogExt;
+    require_unlocked(&store)?;
+    let password = Zeroizing::new(password);
+    let bytes = session.with(&id, |db| export::export_entry(db, &entry, &password))?;
+    let suggested = format!("{}.kdbx", attach::safe_file_name(&title));
+    blocking(move || {
+        let Some(target) = app.dialog().file().add_filter("KeePass", &["kdbx"]).set_file_name(&suggested).blocking_save_file() else {
+            return Ok(false);
+        };
+        let path = target.into_path().map_err(|_| AppError::msg("io"))?;
+        std::fs::write(&path, &bytes)?;
         Ok(true)
     })
     .await

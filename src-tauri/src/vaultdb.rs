@@ -32,7 +32,7 @@ const MAX_ICON_BYTES: usize = 64 * 1024;
 const MAX_ICON_SIDE: u32 = 1024;
 const MAX_ICONS: usize = 200;
 /// Recortes defensivos de los textos que viajan a la interfaz.
-const MAX_ROW_TEXT: usize = 256;
+pub(crate) const MAX_ROW_TEXT: usize = 256;
 const MAX_FIELD_TEXT: usize = 8 * 1024;
 const MAX_NOTES: usize = 256 * 1024;
 
@@ -302,7 +302,7 @@ pub struct TotpView {
     period: u64,
 }
 
-fn clip(s: &str, max: usize) -> String {
+pub(crate) fn clip(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
         Some((i, _)) => s[..i].to_owned(),
         None => s.to_owned(),
@@ -317,8 +317,12 @@ fn eid(id: EntryId) -> String {
     id.uuid().simple().to_string()
 }
 
-fn parse_entry_id(s: &str) -> Result<EntryId> {
+pub(crate) fn parse_entry_id(s: &str) -> Result<EntryId> {
     Uuid::parse_str(s).map(EntryId::from_uuid).map_err(|_| AppError::NotFound)
+}
+
+pub(crate) fn parse_group_id(s: &str) -> Result<GroupId> {
+    Uuid::parse_str(s).map(GroupId::from_uuid).map_err(|_| AppError::NotFound)
 }
 
 fn base64(data: &[u8]) -> String {

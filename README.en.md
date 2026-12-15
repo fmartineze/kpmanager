@@ -38,6 +38,7 @@ If you work with many clients and keep each one's credentials in its own KeePass
 - 🗂️ **Browse the vault without opening KeePassXC:** groups, entries with their icons, search, copy username/password/TOTP code, notes in **Markdown** and **attachment** download. Read-only.
 - 🖥️ **SSH and Remote Desktop with one key** from an entry's address (console or PuTTY), with optional ports in custom fields.
 - 📤 **Report to share:** copies as text the credentials of one entry, or of the ones you pick in a folder, to paste into a secret-sharing tool with expiring links (Password Pusher and the like). With security warnings; it never reaches the Windows history and the clipboard clears itself.
+- 📦 **Export to a new `.kdbx`:** a whole folder (with everything in it) or a single entry, to its own independent file protected with a password you choose, with memorable-password suggestions.
 - ⭐ **Favorites and recents:** pin your most-used clients on top; the rest is sorted by last use (or alphabetically).
 - 📁 **Import whole folders:** the client takes the name of the folder that contains the `.kdbx`. No duplicates.
 - 🏷️ **Tags** ("Hosting", "Accounting"…) to group clients and filter the list with one click; they are searchable too.
@@ -83,6 +84,8 @@ Linux and macOS are not available yet; the code is prepared for them and they wi
 Type part of the client's name and press **Enter** (or click its row): the vault opens **inside the app**, with its groups and entries. If the client has no saved password or keyfile, it opens in KeePassXC directly. With **Shift + Enter** (or the "Open in KeePassXC" button inside the vault) it always opens in KeePassXC, already unlocked.
 
 Inside the vault: `↑` `↓` and **Enter** to move and open, **Backspace** to go up a level and **Esc** to return to the client list (there is also a home button). Search covers both folders and entries. Entries without a title show their username. From an entry (or from a folder, choosing which ones) you can generate a **report to share**: a warning reminds you to send it with an expiring-link secret tool, not by email or chat. On each entry you can **copy** the username, password, one-time code (TOTP) or notes, **show** the password for a few seconds, open the address (you see the real link first) and **save attachments**. Notes are read as **Markdown** (you can switch to plain text). It is read-only: to edit, open the vault in KeePassXC.
+
+You can also **export** a whole folder (with everything in it) or a single entry to a new, independent `.kdbx` file: you're asked for a password to protect it (with memorable-password suggestions to pick from), separate from this vault's own.
 
 **Inside an entry** the keyboard works too: `↑` `↓` move through the fields and a line at the bottom shows the available actions. With a field highlighted, **C** copies it and **V** shows or hides the password; **Enter** opens the notes expanded (Markdown or text) or, on the address, opens the link; **Shift + Enter** opens the vault in KeePassXC.
 

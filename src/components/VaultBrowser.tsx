@@ -2,12 +2,13 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import { api, entryName, EntryDetail, EntryRow, errMsg, GroupNode, Prefs, Totp, Vault, VaultTree } from "../api";
 import { useT } from "../i18n";
 import {
-  IconBack, IconClock, IconCopy, IconDownload, IconExpand, IconExternal, IconEye, IconEyeOff, IconHome, IconPaperclip, IconReport, IconTerminal, IconX,
+  IconBack, IconClock, IconCopy, IconDownload, IconExpand, IconExport, IconExternal, IconEye, IconEyeOff, IconHome, IconPaperclip, IconReport, IconTerminal, IconX,
 } from "./Icons";
 import { Markdown } from "./Markdown";
 import { Modal } from "./Modal";
 import { Alert, KeyHints, Note } from "./ui";
 import { ReportDialog } from "./ReportDialog";
+import { ExportDialog, ExportTarget } from "./ExportDialog";
 import { VaultIcon } from "./VaultIcon";
 
 const norm = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
@@ -38,6 +39,8 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
   const [showEmpty, setShowEmpty] = useState(false);
   // Informe para compartir: entradas candidatas (una sola = desde su ficha) y carpeta de la que salen.
   const [report, setReport] = useState<{ rows: EntryRow[]; where: string } | null>(null);
+  // Exportar a un .kdbx nuevo: la carpeta actual (con todo su contenido) o una entrada suelta.
+  const [exportTarget, setExportTarget] = useState<{ target: ExportTarget; where: string } | null>(null);
   const deferred = useDeferredValue(query);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -120,7 +123,7 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
   // Retroceso sube un nivel y Enter abre la fila resaltada, estén o no en el cuadro de búsqueda
   // (con el foco en un botón, Enter ya lo pulsa él). Con un diálogo encima no se toca nada.
   useEffect(() => {
-    if (entry || report || link) return;
+    if (entry || report || exportTarget || link) return;
     const h = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       const tag = el.tagName;
@@ -155,7 +158,7 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
       else if (items[cur]) pick(items[cur]);
     } else if (e.key === "Escape") {
       e.preventDefault();
-      if (!report) escape();
+      if (!report && !exportTarget) escape();
     }
   }
 
@@ -211,8 +214,13 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
   const reportDialog = report && (
     <ReportDialog vault={vault} rows={report.rows} where={report.where} prefs={prefs} onClose={() => setReport(null)} notify={notify} />
   );
+  const exportDialog = exportTarget && (
+    <ExportDialog vault={vault} target={exportTarget.target} where={exportTarget.where} onClose={() => setExportTarget(null)} notify={notify} />
+  );
   // Entradas visibles ahora mismo (carpeta actual o resultados de la búsqueda): candidatas al informe.
   const visibleEntries = items.flatMap((it) => (it.kind === "entry" ? [it.e] : []));
+  // Nombre propio de la carpeta actual (el del cliente si es la raíz del vault): nivel superior del fichero exportado.
+  const hereName = here === tree.root ? vault.client : byId.get(here)?.name || vault.client;
 
   if (entry) {
     return (
@@ -228,14 +236,21 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
           onHome={onBack}
           onLink={setLink}
           notify={notify}
-          paused={!!report || !!link || !!ssh}
+          paused={!!report || !!exportTarget || !!link || !!ssh}
           onOpenKeepass={onOpenKeepass}
           onSsh={(kind, target, options) => setSsh({ kind, target, options, stage: "ask" })}
           onReport={() => setReport({ rows: [entry], where: groupPath(entry.group) })}
+          onExport={() =>
+            setExportTarget({
+              target: { kind: "entry", entryId: entry.id, name: entryName(entry) || t("vault.untitled") },
+              where: groupPath(entry.group),
+            })
+          }
         />
         {confirmLink}
         {confirmSsh}
         {reportDialog}
+        {exportDialog}
       </>
     );
   }
@@ -266,6 +281,15 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
           {visibleEntries.length > 0 && (
             <button className="btn btn-icon" onClick={() => setReport({ rows: visibleEntries, where: query ? "" : groupPath(here) })} aria-label={t("report.tip")}>
               <IconReport /><span className="tip end">{t("report.tip")}</span>
+            </button>
+          )}
+          {!query && (
+            <button
+              className="btn btn-icon"
+              onClick={() => setExportTarget({ target: { kind: "group", groupId: here, name: hereName }, where: groupPath(here) })}
+              aria-label={t("export.tipGroup")}
+            >
+              <IconExport /><span className="tip end">{t("export.tipGroup")}</span>
             </button>
           )}
           <button className="btn btn-icon" onClick={onOpenKeepass} aria-label={t("vault.openKeepass")}>
@@ -332,7 +356,7 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
         </div>
       )}
       </div>
-      {items.length > 0 && !link && !report && (
+      {items.length > 0 && !link && !report && !exportTarget && (
         <KeyHints
           items={[
             ...(path.length > 1 ? ([["Backspace", t("hint.up")]] as [string, string][]) : []),
@@ -342,6 +366,7 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
       )}
       {confirmLink}
       {reportDialog}
+      {exportDialog}
     </>
   );
 }
@@ -522,6 +547,7 @@ interface EntryProps {
   /** Con un diálogo encima, Esc cierra el diálogo y no debe volver atrás. */
   paused: boolean;
   onReport: () => void;
+  onExport: () => void;
   /** Pide confirmar una conexión SSH a este destino (`usuario@host`). */
   onSsh: (kind: "ssh" | "rdp", target: string, options: PassOption[]) => void;
   /** Shift+Enter: abre el vault en KeePassXC. */
@@ -539,7 +565,7 @@ const readMode = (): "md" | "text" => {
 
 const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
-function EntryView({ vault, row, prefs, groupName, custom, onBack, onHome, onLink, notify, paused, onReport, onSsh, onOpenKeepass }: EntryProps) {
+function EntryView({ vault, row, prefs, groupName, custom, onBack, onHome, onLink, notify, paused, onReport, onExport, onSsh, onOpenKeepass }: EntryProps) {
   const t = useT();
   const [d, setD] = useState<EntryDetail | null>(null);
   const [error, setError] = useState("");
@@ -783,6 +809,9 @@ function EntryView({ vault, row, prefs, groupName, custom, onBack, onHome, onLin
           </div>
           <button className="btn btn-icon" onClick={onReport} aria-label={t("report.tip")}>
             <IconReport /><span className="tip end">{t("report.tip")}</span>
+          </button>
+          <button className="btn btn-icon" onClick={onExport} aria-label={t("export.tipEntry")}>
+            <IconExport /><span className="tip end">{t("export.tipEntry")}</span>
           </button>
           {prefs.showVaultIcons && row.icon && <span className="vicon big"><VaultIcon icon={row.icon} kind="entry" custom={custom} /></span>}
         </div>
