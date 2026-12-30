@@ -64,7 +64,7 @@ Si trabajas con muchos clientes y guardas las credenciales de cada uno en su pro
 
 El instalador `.exe` se muestra en **español** si Windows está en español y en **inglés** en cualquier otro caso. El `.msi` se publica en dos versiones, `es-ES` y `en-US`: elige la de tu idioma.
 
-> **Aviso de Windows SmartScreen.** El instalador todavía no está firmado digitalmente, así que Windows puede mostrar «Windows protegió su PC». Pulsa **Más información → Ejecutar de todas formas**. Si prefieres no fiarte del binario, puedes [compilarlo tú mismo](#compilar-desde-el-código).
+> **Aviso de Windows SmartScreen.** Desde la 0.6.0 los instaladores están firmados por **MARTINEZ ESTELLES, S.L.**, pero Windows puede seguir mostrando «Windows protegió su PC» mientras el certificado acumula reputación. Comprueba que el editor es ese y pulsa **Más información → Ejecutar de todas formas**. Si prefieres no fiarte del binario, puedes [compilarlo tú mismo](#compilar-desde-el-código).
 
 Linux y macOS no están disponibles todavía; el código está preparado para ello y llegarán en una versión futura.
 

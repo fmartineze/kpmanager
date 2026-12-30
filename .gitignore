@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Cuenta y perfil de firma de código (propios de quien publica)
+deploy/firma.json

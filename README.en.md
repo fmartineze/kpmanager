@@ -64,7 +64,7 @@ If you work with many clients and keep each one's credentials in its own KeePass
 
 The `.exe` installer is shown in **Spanish** if Windows is in Spanish and in **English** otherwise. The `.msi` is published in two versions, `es-ES` and `en-US`: pick the one in your language.
 
-> **Windows SmartScreen warning.** The installer is not digitally signed yet, so Windows may show "Windows protected your PC". Click **More info → Run anyway**. If you'd rather not trust the binary, you can [build it yourself](#build-from-source).
+> **Windows SmartScreen warning.** Since 0.6.0 the installers are signed by **MARTINEZ ESTELLES, S.L.**, but Windows may still show "Windows protected your PC" while the certificate builds reputation. Check the publisher and click **More info → Run anyway**. If you'd rather not trust the binary, you can [build it yourself](#build-from-source).
 
 Linux and macOS are not available yet; the code is prepared for them and they will come in a future version.
 
