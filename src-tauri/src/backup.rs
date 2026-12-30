@@ -89,6 +89,9 @@ pub fn merge(current: &mut Data, incoming: &Data) -> Added {
     if current.settings.keepassxc.is_none() {
         current.settings.keepassxc = incoming.settings.keepassxc.clone();
     }
+    if current.settings.template.is_none() {
+        current.settings.template = incoming.settings.template.clone();
+    }
     if current.settings.default_keyfile.is_none() {
         current.settings.default_keyfile = incoming.settings.default_keyfile.clone();
     }

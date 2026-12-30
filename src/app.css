@@ -131,6 +131,44 @@
 .row-main > .totp-ic { flex: none; color: var(--kp-accent); }
 .row.is-focus .row-main > .totp-ic, .row.is-focus .row-main > .muted { color: inherit; }
 
+/* Editar y añadir */
+.vb-readonly { padding: 6px 4px 0; font-size: var(--kp-fs-2xs); color: var(--kp-ink-3); }
+.detail.form .field { flex: none; }
+.edit-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.edit-area { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px 12px; border-radius: var(--kp-r); border: 1px solid var(--kp-line-2);
+  background: var(--kp-panel); color: var(--kp-ink); font: inherit; font-size: var(--kp-fs-base); caret-color: var(--kp-ok); }
+.edit-area:focus { outline: 0; border-color: var(--kp-accent); box-shadow: 0 0 0 3px var(--kp-accent-soft); }
+.edit-custom { display: flex; flex-direction: column; gap: 6px; padding-bottom: 10px; border-bottom: 1px dashed var(--kp-line-2); }
+.edit-add { align-self: flex-start; flex: none; }
+.btn-ghost.danger, .btn-icon.plain.danger:hover { color: var(--kp-err); }
+.btn-ghost.danger:hover, .btn-icon.plain.danger:hover { background: var(--kp-err-soft); }
+.trash-row { flex: none; display: flex; align-items: center; gap: 4px; padding-right: 6px; border: 1px solid var(--kp-line-2); border-radius: var(--kp-r-md); background: var(--kp-panel); }
+.trash-row:hover, .trash-row:focus-within { border-color: var(--kp-accent); }
+.trash-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 0; background: none; color: var(--kp-ink); font: inherit; font-size: var(--kp-fs-base); text-align: left; cursor: pointer; outline: 0; }
+.trash-main > span { min-width: 0; display: flex; flex-direction: column; }
+.trash-main strong, .trash-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trash-main small { font-size: var(--kp-fs-xs); color: var(--kp-ink-3); }
+/* Barra inferior: acciones y atajos, con la tecla sobre el nombre */
+.toolbar { flex: none; display: flex; gap: 2px; padding: 6px 8px; background: var(--kp-panel); border-top: 1px solid var(--kp-line); }
+.tool { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 5px 2px 4px; border: 0; border-radius: var(--kp-r); background: transparent; color: var(--kp-ink-2); font: inherit; font-size: var(--kp-fs-2xs); letter-spacing: .04em; cursor: pointer; transition: background 120ms, color 120ms; }
+.tool:hover { background: var(--kp-panel-2); color: var(--kp-ink); }
+.tool:focus-visible { outline: 1.5px solid var(--kp-accent); }
+.tool:disabled { opacity: .35; cursor: not-allowed; }
+.tool kbd { font: inherit; font-weight: 700; min-width: 22px; height: 18px; padding: 0 5px; border-radius: var(--kp-r-xs); display: grid; place-items: center; background: var(--kp-ink); color: var(--kp-bg); }
+.tool > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool.pri { color: var(--kp-ink); }
+.tool.pri kbd { background: var(--kp-ok); color: var(--kp-ok-ink); }
+.tool.danger { color: var(--kp-err); }
+.tool.danger:hover { background: var(--kp-err-soft); color: var(--kp-err); }
+.tool.danger kbd { background: var(--kp-err); color: var(--kp-err-ink); }
+.hist-item.is-focus, .trash-row.is-focus { border-color: var(--kp-accent); background: var(--kp-accent-soft); }
+.hist-item { flex: none; display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 10px 12px; border-radius: var(--kp-r-md);
+  border: 1px solid var(--kp-line-2); background: var(--kp-panel); color: var(--kp-ink); font: inherit; font-size: var(--kp-fs-base); cursor: pointer; }
+.hist-item:hover, .hist-item:focus-visible { border-color: var(--kp-accent); outline: 0; }
+.hist-item small { font-size: var(--kp-fs-xs); color: var(--kp-ink-3); }
+.fld-label.diff { color: var(--kp-warn); font-weight: 700; }
+.detail.form .fld { flex: none; }
+
 /* La lista del vault vive en un panel como la principal */
 .vb-list { flex: 1; min-height: 0; margin: 16px 14px 14px; display: flex; flex-direction: column; }
 

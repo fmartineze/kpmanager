@@ -2,21 +2,23 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{Manager, State};
 use zeroize::Zeroizing;
 
 use crate::backup;
 use crate::crypto::Keys;
+use crate::edit::{self, EditStatus, EntryInput};
 use crate::error::{AppError, Result};
 use crate::export;
 use crate::hello::{self, Hello};
 use crate::keepass;
+use crate::qr;
 use crate::prefs::{LANGUAGES, Prefs, PrefsState, THEMES};
 use crate::shell;
 use crate::model::{Executable, Vault};
 use crate::scan::{self, Candidate, is_under, path_key};
 use crate::store::Store;
-use crate::vaultdb::{self, EntryDetail, Session, TotpView, TreeView};
+use crate::vaultdb::{self, EntryDetail, EntryForm, Session, TotpView, TreeView, VersionView};
 use crate::{attach, clipboard::Clipboard};
 
 #[derive(Serialize)]
@@ -105,6 +107,7 @@ pub struct Status {
 pub struct SettingsView {
     keepassxc_path: Option<String>,
     default_keyfile: Option<String>,
+    template: Option<String>,
 }
 
 #[tauri::command]
@@ -544,6 +547,39 @@ pub fn get_settings(store: State<Store>) -> Result<SettingsView> {
     store.read(|d| SettingsView {
         keepassxc_path: d.settings.keepassxc.as_ref().map(Executable::display),
         default_keyfile: d.settings.default_keyfile.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        template: d.settings.template.as_ref().map(|p| p.to_string_lossy().into_owned()),
+    })
+}
+
+/// `None` o vacío quita la plantilla.
+#[tauri::command]
+pub fn set_template(store: State<Store>, path: Option<String>) -> Result<SettingsView> {
+    let template = match path.filter(|p| !p.trim().is_empty()) {
+        Some(p) => {
+            let p = PathBuf::from(p.trim());
+            edit::read_template(&p)?;
+            Some(p)
+        }
+        None => None,
+    };
+    store.write(|d| {
+        d.settings.template = template;
+        Ok(())
+    })?;
+    get_settings(store)
+}
+
+/// Crea un vault copiando la plantilla y lo da de alta (sin credenciales: se rellenan después en su ficha).
+#[tauri::command]
+pub fn create_from_template(store: State<Store>, name: String, folder: String) -> Result<VaultView> {
+    let template = store.read(|d| d.settings.template.clone())?.ok_or(AppError::msg("templateMissing"))?;
+    let path = edit::create_from_template(&template, &PathBuf::from(folder), &name)?;
+    let client = name.trim().to_owned();
+    store.write(|d| {
+        let v = Vault { id: uuid::Uuid::new_v4().to_string(), client, path, ..Default::default() };
+        let view = VaultView::from(&v);
+        d.vaults.push(v);
+        Ok(view)
     })
 }
 
@@ -825,7 +861,7 @@ pub fn delete_vaults(store: State<Store>, ids: Vec<String>) -> Result<usize> {
     })
 }
 
-// ───────────────────────── Navegar un vault (solo lectura) ─────────────────────────
+// ───────────────────────── Navegar un vault ─────────────────────────
 
 /// Abre el vault con las credenciales guardadas y devuelve su árbol, sin secretos.
 #[tauri::command]
@@ -838,14 +874,14 @@ pub async fn open_tree(
 ) -> Result<TreeView> {
     let vault = store.read(|d| d.vaults.iter().find(|v| v.id == id).cloned())?.ok_or(AppError::NotFound)?;
     // Argon2 puede tardar segundos: fuera del hilo de la interfaz.
-    let db = blocking(move || vaultdb::open(&vault)).await?;
+    let (db, file) = blocking(move || vaultdb::open_full(&vault)).await?;
     // Si mientras tanto se bloqueó la app, el vault descifrado se descarta.
     if !store.is_unlocked() {
         return Err(AppError::Locked);
     }
     let p = prefs.get();
     let tree = vaultdb::tree(&db, p.show_vault_icons);
-    session.set(id.clone(), db);
+    session.set(id.clone(), db, file);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let _ = store.write(|d| {
         if let Some(v) = d.vaults.iter_mut().find(|v| v.id == id) {
@@ -882,6 +918,55 @@ pub fn entry_detail(store: State<Store>, session: State<Session>, id: String, en
 pub fn entry_totp(store: State<Store>, session: State<Session>, id: String, entry: String) -> Result<TotpView> {
     require_unlocked(&store)?;
     session.with(&id, |db| vaultdb::totp(db, &entry))
+}
+
+#[tauri::command]
+pub fn entry_history(store: State<Store>, session: State<Session>, id: String, entry: String) -> Result<Vec<VersionView>> {
+    require_unlocked(&store)?;
+    session.with(&id, |db| vaultdb::history(db, &entry))
+}
+
+/// Como `reveal_secret` y `copy_secret`, sobre una versión del historial.
+#[tauri::command]
+pub fn reveal_version_secret(
+    store: State<Store>,
+    session: State<Session>,
+    id: String,
+    entry: String,
+    version: usize,
+    field: String,
+) -> Result<Zeroizing<String>> {
+    require_unlocked(&store)?;
+    if field != "password" && !field.starts_with("custom:") {
+        return Err(AppError::NotFound);
+    }
+    session.with(&id, |db| vaultdb::version_secret(db, &entry, version, &field))
+}
+
+#[tauri::command]
+pub fn copy_version_secret(
+    store: State<Store>,
+    session: State<Session>,
+    prefs: State<PrefsState>,
+    clipboard: State<Clipboard>,
+    id: String,
+    entry: String,
+    version: usize,
+    field: String,
+) -> Result<()> {
+    require_unlocked(&store)?;
+    let text = session.with(&id, |db| vaultdb::version_secret(db, &entry, version, &field))?;
+    let secs = prefs.get().clipboard_clear_secs;
+    clipboard.copy_secret(&text, (secs > 0).then(|| std::time::Duration::from_secs(secs as u64)))
+}
+
+#[tauri::command]
+pub async fn restore_version(app: tauri::AppHandle, id: String, entry: String, version: usize, force: bool) -> Result<Saved> {
+    save_change(app, id, force, move |db, _| {
+        let changed = edit::restore_version(db, &entry, version)?;
+        Ok((entry, changed))
+    })
+    .await
 }
 
 /// Mostrar un secreto en pantalla: solo la contraseña y los campos protegidos. Lo demás ya viaja en el detalle.
@@ -1027,6 +1112,257 @@ pub async fn export_entry(
         let path = target.into_path().map_err(|_| AppError::msg("io"))?;
         std::fs::write(&path, &bytes)?;
         Ok(true)
+    })
+    .await
+}
+
+// ───────────────────────── Editar y añadir ─────────────────────────
+
+fn vault_by_id(store: &Store, id: &str) -> Result<Vault> {
+    store.read(|d| d.vaults.iter().find(|v| v.id == id).cloned())?.ok_or(AppError::NotFound)
+}
+
+/// Comprueba si el vault abierto se puede reescribir sin perder nada y, si es así, habilita la edición.
+#[tauri::command]
+pub async fn edit_status(store: State<'_, Store>, session: State<'_, Session>, id: String) -> Result<EditStatus> {
+    require_unlocked(&store)?;
+    let vault = vault_by_id(&store, &id)?;
+    let file = session.file(&id)?;
+    let known = session.is_compatible(&file);
+    let checked = blocking(move || {
+        let (data, key) = vaultdb::read(&vault)?;
+        if edit::fingerprint(&data) != file {
+            return Err(AppError::msg("editChanged"));
+        }
+        if std::fs::metadata(&vault.path)?.permissions().readonly() {
+            return Err(AppError::msg("editReadOnlyFile"));
+        }
+        if !known {
+            edit::check_compatible(&data, &key)?;
+        }
+        Ok(edit::needs_upgrade(&data))
+    })
+    .await;
+    let status = match checked {
+        Ok(upgrade) => {
+            let recycle_bin = session.with(&id, |db| Ok(edit::uses_recycle_bin(db)))?;
+            EditStatus { editable: true, upgrade, recycle_bin, reason: None }
+        }
+        Err(e) => EditStatus { reason: Some(e), ..Default::default() },
+    };
+    if status.editable {
+        session.remember_compatible(file);
+    }
+    session.set_editable(&id, status.editable)?;
+    Ok(status)
+}
+
+#[tauri::command]
+pub fn entry_for_edit(store: State<Store>, session: State<Session>, id: String, entry: String) -> Result<EntryForm> {
+    require_unlocked(&store)?;
+    session.with(&id, |db| vaultdb::form(db, &entry))
+}
+
+#[derive(Serialize)]
+pub struct Saved {
+    tree: TreeView,
+    /// Lo creado o modificado.
+    id: String,
+}
+
+/// Aplica un cambio sobre una copia, la cifra, la verifica y sustituye el fichero. `change` devuelve el
+/// identificador afectado y si de verdad cambió algo. Con `force` se guarda aunque KeePassXC lo tenga abierto.
+async fn save_change(
+    app: tauri::AppHandle,
+    id: String,
+    force: bool,
+    change: impl FnOnce(&mut ::keepass::db::Database, &[Zeroizing<String>]) -> Result<(String, bool)> + Send + 'static,
+) -> Result<Saved> {
+    require_unlocked(&app.state::<Store>())?;
+    let vault = vault_by_id(&app.state::<Store>(), &id)?;
+    let icons = app.state::<PrefsState>().get().show_vault_icons;
+    // Cifrar tarda (Argon2): fuera del hilo de la interfaz.
+    blocking(move || {
+        let session = app.state::<Session>();
+        let _one_at_a_time = session.save_lock();
+        let mut snap = session.snapshot(&id)?;
+        let (target, changed) = change(&mut snap.db, &snap.scanned)?;
+        if changed {
+            if !force && edit::keepassxc_lock(&vault.path) {
+                return Err(AppError::msg("editLocked"));
+            }
+            let (_, key) = vaultdb::read(&vault)?;
+            let (bytes, written) = edit::serialize(&snap.db, &key)?;
+            // Si mientras tanto se bloqueó la app, no se escribe.
+            require_unlocked(&app.state::<Store>())?;
+            edit::replace_vault(&vault.path, &snap.file, &bytes, !snap.backed_up)?;
+            // Lo que escribe la app ya se ha verificado al generarlo.
+            session.remember_compatible(edit::fingerprint(&bytes));
+            session.saved(&id, written, edit::fingerprint(&bytes))?;
+        }
+        let tree = session.with(&id, |db| Ok(vaultdb::tree(db, icons)))?;
+        Ok(Saved { tree, id: target })
+    })
+    .await
+}
+
+/// Modifica la entrada `entry` o, si no se indica, crea una en `group`.
+#[tauri::command]
+pub async fn save_entry(
+    app: tauri::AppHandle,
+    id: String,
+    entry: Option<String>,
+    group: Option<String>,
+    input: EntryInput,
+    force: bool,
+) -> Result<Saved> {
+    save_change(app, id, force, move |db, scanned| match entry {
+        Some(entry) => {
+            let changed = edit::update_entry(db, &entry, &input, scanned)?;
+            Ok((entry, changed))
+        }
+        None => {
+            let group = group.ok_or(AppError::NotFound)?;
+            Ok((edit::add_entry(db, &group, &input, scanned)?, true))
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn add_group(app: tauri::AppHandle, id: String, parent: String, name: String, force: bool) -> Result<Saved> {
+    save_change(app, id, force, move |db, _| Ok((edit::add_group(db, &parent, &name)?, true))).await
+}
+
+/// Cómo confirma el usuario que es él antes de eliminar algo.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Identity {
+    Password { password: String },
+    Hello,
+}
+
+/// La contraseña maestra o Windows Hello. Se comprueba aquí, en la misma orden que elimina.
+async fn confirm_identity(app: &tauri::AppHandle, identity: Identity) -> Result<()> {
+    let app = app.clone();
+    let hello = app.state::<Hello>().inner().clone();
+    blocking(move || {
+        let password = match identity {
+            Identity::Password { password } => Zeroizing::new(password),
+            Identity::Hello => hello.unlock()?,
+        };
+        app.state::<Store>().verify(&password)
+    })
+    .await
+}
+
+enum Doomed {
+    Entry(String),
+    Group(String),
+}
+
+async fn delete(app: tauri::AppHandle, id: String, doomed: Doomed, identity: Identity, force: bool) -> Result<Saved> {
+    require_unlocked(&app.state::<Store>())?;
+    // Antes de pedir la confirmación, para no pedirla dos veces.
+    let vault = vault_by_id(&app.state::<Store>(), &id)?;
+    if !force && edit::keepassxc_lock(&vault.path) {
+        return Err(AppError::msg("editLocked"));
+    }
+    confirm_identity(&app, identity).await?;
+    save_change(app, id, force, move |db, _| {
+        let parent = match doomed {
+            Doomed::Entry(entry) => edit::delete_entry(db, &entry)?,
+            Doomed::Group(group) => edit::delete_group(db, &group)?,
+        };
+        Ok((parent, true))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_entry(app: tauri::AppHandle, id: String, entry: String, identity: Identity, force: bool) -> Result<Saved> {
+    delete(app, id, Doomed::Entry(entry), identity, force).await
+}
+
+/// Solo carpetas vacías.
+#[tauri::command]
+pub async fn delete_group(app: tauri::AppHandle, id: String, group: String, identity: Identity, force: bool) -> Result<Saved> {
+    delete(app, id, Doomed::Group(group), identity, force).await
+}
+
+#[tauri::command]
+pub fn trash_tree(store: State<Store>, session: State<Session>, prefs: State<PrefsState>, id: String) -> Result<vaultdb::TreeView> {
+    require_unlocked(&store)?;
+    let icons = prefs.get().show_vault_icons;
+    session.with(&id, |db| Ok(vaultdb::trash_tree(db, icons)))
+}
+
+#[tauri::command]
+pub fn trash_entry(store: State<Store>, session: State<Session>, id: String, entry: String) -> Result<vaultdb::VersionView> {
+    require_unlocked(&store)?;
+    session.with(&id, |db| vaultdb::current_view(db, &entry))
+}
+
+#[tauri::command]
+pub async fn restore_item(app: tauri::AppHandle, id: String, item: String, force: bool) -> Result<Saved> {
+    save_change(app, id, force, move |db, _| Ok((edit::restore_item(db, &item)?, true))).await
+}
+
+/// Elimina definitivamente `item` de la papelera o, si no se indica, la vacía. Pide confirmar la identidad.
+#[tauri::command]
+pub async fn purge_trash(app: tauri::AppHandle, id: String, item: Option<String>, identity: Identity, force: bool) -> Result<Saved> {
+    require_unlocked(&app.state::<Store>())?;
+    let vault = vault_by_id(&app.state::<Store>(), &id)?;
+    if !force && edit::keepassxc_lock(&vault.path) {
+        return Err(AppError::msg("editLocked"));
+    }
+    confirm_identity(&app, identity).await?;
+    save_change(app, id, force, move |db, _| {
+        let changed = match &item {
+            Some(item) => edit::purge_item(db, item).map(|_| true)?,
+            None => edit::empty_trash(db),
+        };
+        Ok((String::new(), changed))
+    })
+    .await
+}
+
+/// Lee los códigos QR de la pantalla. La ventana se oculta mientras tanto y la semilla se queda en Rust.
+#[tauri::command]
+pub async fn scan_qr(app: tauri::AppHandle, id: String) -> Result<Vec<qr::ScannedOtp>> {
+    require_unlocked(&app.state::<Store>())?;
+    let window = app.get_webview_window("main").ok_or(AppError::NotFound)?;
+    let _ = window.hide();
+    let found = blocking(|| {
+        // Margen para que Windows termine de quitar la ventana de la pantalla.
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        qr::scan_screen()
+    })
+    .await;
+    let _ = window.show();
+    let _ = window.set_focus();
+    let (uris, views) = found?;
+    app.state::<Session>().set_scanned(&id, uris)?;
+    Ok(views)
+}
+
+#[tauri::command]
+pub fn has_backup(store: State<Store>, id: String) -> Result<bool> {
+    let vault = vault_by_id(&store, &id)?;
+    Ok(edit::backup_path(&vault.path).is_file())
+}
+
+/// Sustituye el vault por su `.bak`, comprobando antes que el `.bak` se abre.
+#[tauri::command]
+pub async fn restore_backup(app: tauri::AppHandle, store: State<'_, Store>, id: String) -> Result<()> {
+    require_unlocked(&store)?;
+    let vault = vault_by_id(&store, &id)?;
+    shell::close_vault(&app);
+    blocking(move || {
+        let backup = Vault { path: edit::backup_path(&vault.path), ..vault.clone() };
+        vaultdb::open(&backup)?;
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        edit::restore_backup(&vault.path, stamp)
     })
     .await
 }

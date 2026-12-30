@@ -3,12 +3,14 @@ mod backup;
 mod clipboard;
 mod commands;
 mod crypto;
+mod edit;
 mod error;
 mod export;
 mod hello;
 mod keepass;
 mod model;
 mod prefs;
+mod qr;
 mod scan;
 mod shell;
 mod store;
@@ -130,6 +132,25 @@ pub fn run() {
             commands::export_group,
             commands::export_entry,
             commands::open_link,
+            commands::edit_status,
+            commands::entry_for_edit,
+            commands::save_entry,
+            commands::add_group,
+            commands::delete_entry,
+            commands::delete_group,
+            commands::trash_tree,
+            commands::trash_entry,
+            commands::restore_item,
+            commands::purge_trash,
+            commands::set_template,
+            commands::create_from_template,
+            commands::entry_history,
+            commands::reveal_version_secret,
+            commands::copy_version_secret,
+            commands::restore_version,
+            commands::scan_qr,
+            commands::has_backup,
+            commands::restore_backup,
             commands::ssh_target,
             commands::open_ssh,
             commands::rdp_target,

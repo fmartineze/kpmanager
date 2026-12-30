@@ -1,12 +1,12 @@
-//! Lectura (solo lectura) de un `.kdbx` para navegarlo desde la app.
+//! Lectura de un `.kdbx` para navegarlo desde la app (la escritura está en `edit`).
 //!
 //! El contenido del fichero se trata como hostil: puede venir de un tercero. Aquí se acotan el tamaño,
 //! los parámetros de derivación de clave y los iconos, y el árbol que sale hacia la interfaz **no lleva
 //! contraseñas, notas ni semillas TOTP**: esos datos se piden uno a uno y bajo demanda.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use keepass::DatabaseKey;
@@ -16,6 +16,7 @@ use serde::Serialize;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::edit::{Fingerprint, fingerprint, parse_totp};
 use crate::error::{AppError, Result};
 use crate::model::Vault;
 
@@ -146,6 +147,11 @@ fn map_open_error(e: DatabaseOpenError) -> AppError {
 
 /// Abre el vault con las credenciales guardadas. No escribe nunca en el fichero.
 pub fn open(vault: &Vault) -> Result<Database> {
+    Ok(open_full(vault)?.0)
+}
+
+/// El fichero leído y la clave con la que se abre.
+pub fn read(vault: &Vault) -> Result<(Vec<u8>, DatabaseKey)> {
     let has_password = vault.password.as_ref().is_some_and(|p| !p.is_empty());
     if !has_password && vault.keyfile.is_none() {
         return Err(AppError::msg("vaultNoCredentials"));
@@ -168,7 +174,14 @@ pub fn open(vault: &Vault) -> Result<Database> {
         let mut f = File::open(kf).map_err(|_| AppError::msg("vaultKeyfile"))?;
         key = key.with_keyfile(&mut f).map_err(|_| AppError::msg("vaultKeyfile"))?;
     }
-    Database::parse(&data, key).map_err(map_open_error)
+    Ok((data, key))
+}
+
+/// Como `open`, y además la huella del fichero leído (para detectar cambios antes de guardar).
+pub fn open_full(vault: &Vault) -> Result<(Database, Fingerprint)> {
+    let (data, key) = read(vault)?;
+    let db = Database::parse(&data, key).map_err(map_open_error)?;
+    Ok((db, fingerprint(&data)))
 }
 
 // ───────────────────────── Sesión ─────────────────────────
@@ -177,15 +190,39 @@ struct Open {
     vault_id: String,
     db: Database,
     touched: Instant,
+    /// Huella del fichero tal como se abrió o se guardó por última vez.
+    file: Fingerprint,
+    /// Superó la autocomprobación: se puede escribir.
+    editable: bool,
+    /// Ya se copió el `.bak` en esta apertura.
+    backed_up: bool,
+    /// Códigos TOTP leídos de la pantalla, a la espera de que se guarde la entrada.
+    scanned: Vec<Zeroizing<String>>,
+}
+
+/// Lo que hace falta para preparar un guardado sin retener la sesión mientras se cifra.
+pub struct Snapshot {
+    pub db: Database,
+    pub file: Fingerprint,
+    pub backed_up: bool,
+    pub scanned: Vec<Zeroizing<String>>,
 }
 
 /// El vault descifrado que se está navegando. Solo hay uno a la vez y vive solo en memoria de Rust.
 #[derive(Default)]
-pub struct Session(Mutex<Option<Open>>);
+pub struct Session(Mutex<Option<Open>>, Mutex<()>, Mutex<HashSet<Fingerprint>>);
 
 impl Session {
-    pub fn set(&self, vault_id: String, db: Database) {
-        *self.0.lock().unwrap() = Some(Open { vault_id, db, touched: Instant::now() });
+    pub fn set(&self, vault_id: String, db: Database, file: Fingerprint) {
+        *self.0.lock().unwrap() = Some(Open {
+            vault_id,
+            db,
+            touched: Instant::now(),
+            file,
+            editable: false,
+            backed_up: false,
+            scanned: Vec::new(),
+        });
     }
 
     /// Cierra el vault (los campos protegidos se borran al soltarse). Devuelve si había uno abierto.
@@ -198,12 +235,69 @@ impl Session {
         self.0.lock().unwrap().is_some()
     }
 
-    /// Ejecuta `f` con el vault abierto y cuenta la operación como actividad.
-    pub fn with<T>(&self, vault_id: &str, f: impl FnOnce(&Database) -> Result<T>) -> Result<T> {
+    fn open_mut<T>(&self, vault_id: &str, f: impl FnOnce(&mut Open) -> Result<T>) -> Result<T> {
         let mut guard = self.0.lock().unwrap();
         let open = guard.as_mut().filter(|o| o.vault_id == vault_id).ok_or(AppError::msg("vaultClosed"))?;
         open.touched = Instant::now();
-        f(&open.db)
+        f(open)
+    }
+
+    /// Ejecuta `f` con el vault abierto y cuenta la operación como actividad.
+    pub fn with<T>(&self, vault_id: &str, f: impl FnOnce(&Database) -> Result<T>) -> Result<T> {
+        self.open_mut(vault_id, |o| f(&o.db))
+    }
+
+    /// Huella del fichero que se abrió.
+    pub fn file(&self, vault_id: &str) -> Result<Fingerprint> {
+        self.open_mut(vault_id, |o| Ok(o.file))
+    }
+
+    pub fn set_editable(&self, vault_id: &str, editable: bool) -> Result<()> {
+        self.open_mut(vault_id, |o| {
+            o.editable = editable;
+            Ok(())
+        })
+    }
+
+    pub fn set_scanned(&self, vault_id: &str, uris: Vec<Zeroizing<String>>) -> Result<()> {
+        self.open_mut(vault_id, |o| {
+            o.scanned = uris;
+            Ok(())
+        })
+    }
+
+    /// Huellas de ficheros que ya superaron la autocomprobación: volver a abrirlos no la repite.
+    pub fn is_compatible(&self, file: &Fingerprint) -> bool {
+        self.2.lock().unwrap().contains(file)
+    }
+
+    pub fn remember_compatible(&self, file: Fingerprint) {
+        self.2.lock().unwrap().insert(file);
+    }
+
+    /// Los guardados van de uno en uno.
+    pub fn save_lock(&self) -> MutexGuard<'_, ()> {
+        self.1.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Copia de trabajo para guardar; solo si el vault admite edición.
+    pub fn snapshot(&self, vault_id: &str) -> Result<Snapshot> {
+        self.open_mut(vault_id, |o| {
+            if !o.editable {
+                return Err(AppError::msg("editReadOnly"));
+            }
+            Ok(Snapshot { db: o.db.clone(), file: o.file, backed_up: o.backed_up, scanned: o.scanned.clone() })
+        })
+    }
+
+    /// Tras escribir el fichero: la sesión pasa a lo guardado.
+    pub fn saved(&self, vault_id: &str, db: Database, file: Fingerprint) -> Result<()> {
+        self.open_mut(vault_id, |o| {
+            o.db = db;
+            o.file = file;
+            o.backed_up = true;
+            Ok(())
+        })
     }
 
     /// Cierra el vault si lleva `idle` sin actividad. Devuelve si lo cerró.
@@ -259,6 +353,8 @@ pub struct TreeView {
     entries: Vec<EntryRow>,
     /// Iconos personalizados ya validados, como `data:image/png;base64,…`.
     icons: HashMap<String, String>,
+    /// Cuántas entradas y carpetas hay en la papelera.
+    trash: usize,
 }
 
 #[derive(Serialize)]
@@ -291,6 +387,8 @@ pub struct EntryDetail {
     has_totp: bool,
     fields: Vec<FieldView>,
     attachments: Vec<AttachmentView>,
+    /// Versiones anteriores guardadas en la entrada.
+    history_count: usize,
 }
 
 #[derive(Serialize)]
@@ -394,12 +492,33 @@ fn entry_row(e: &EntryRef, group: GroupId, icons: &mut IconCollector) -> EntryRo
 
 /// Árbol completo de grupos y entradas, **sin secretos**. La papelera de reciclaje se omite.
 pub fn tree(db: &Database, show_icons: bool) -> TreeView {
-    let recycle = db.recycle_bin().map(|g| g.id());
+    walk(db, db.root().id(), db.recycle_bin().map(|g| g.id()), show_icons)
+}
+
+/// El contenido de la papelera, con ella como raíz. Vacío si el vault no tiene.
+pub fn trash_tree(db: &Database, show_icons: bool) -> TreeView {
+    match db.recycle_bin() {
+        Some(bin) => walk(db, bin.id(), None, show_icons),
+        None => TreeView { root: String::new(), groups: Vec::new(), entries: Vec::new(), icons: HashMap::new(), trash: 0 },
+    }
+}
+
+fn trash_count(db: &Database) -> usize {
+    let Some(bin) = db.recycle_bin() else { return 0 };
+    let mut stack = vec![bin.id()];
+    let mut count = 0;
+    while let Some(g) = stack.pop().and_then(|id| db.group(id)) {
+        count += g.entries().count() + g.group_ids().count();
+        stack.extend(g.group_ids());
+    }
+    count
+}
+
+fn walk(db: &Database, root_id: GroupId, recycle: Option<GroupId>, show_icons: bool) -> TreeView {
     let mut icons = IconCollector { db, out: HashMap::new() };
     let mut groups = Vec::new();
     let mut entries = Vec::new();
 
-    let root_id = db.root().id();
     let mut stack: Vec<(GroupId, Option<GroupId>)> = vec![(root_id, None)];
     while let Some((id, parent)) = stack.pop() {
         if Some(id) == recycle {
@@ -425,11 +544,11 @@ pub fn tree(db: &Database, show_icons: bool) -> TreeView {
     if !show_icons {
         icons.out.clear();
     }
-    TreeView { root: gid(root_id), groups, entries, icons: icons.out }
+    TreeView { root: gid(root_id), groups, entries, icons: icons.out, trash: trash_count(db) }
 }
 
 /// Campos de la entrada que no son los estándar ni la semilla OTP (ni sus variantes antiguas).
-fn is_custom_field(name: &str) -> bool {
+pub(crate) fn is_custom_field(name: &str) -> bool {
     !fields::KNOWN_FIELDS.contains(&name)
         && !name.eq_ignore_ascii_case(fields::OTP)
         && !name.starts_with("TimeOtp-")
@@ -466,7 +585,175 @@ pub fn detail(db: &Database, entry_id: &str) -> Result<EntryDetail> {
         has_totp: has_totp(&e),
         fields: custom,
         attachments,
+        history_count: e.history.as_ref().map_or(0, |h| h.get_entries().len()),
     })
+}
+
+/// Datos de una entrada para el formulario de edición: **sin recortar** (guardar un texto recortado lo
+/// truncaría en el fichero) y sin valores protegidos.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EntryForm {
+    title: String,
+    username: String,
+    url: String,
+    notes: String,
+    tags: Vec<String>,
+    fields: Vec<FieldView>,
+    has_password: bool,
+    has_totp: bool,
+}
+
+pub fn form(db: &Database, entry_id: &str) -> Result<EntryForm> {
+    let e = db.entry(parse_entry_id(entry_id)?).ok_or(AppError::NotFound)?;
+    let text = |name: &str| e.get(name).unwrap_or("").to_owned();
+    let mut custom: Vec<FieldView> = e
+        .fields
+        .iter()
+        .filter(|(k, _)| is_custom_field(k))
+        .map(|(k, v)| FieldView {
+            name: k.clone(),
+            protected: v.is_protected(),
+            value: (!v.is_protected()).then(|| v.get().clone()),
+        })
+        .collect();
+    custom.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(EntryForm {
+        title: text(fields::TITLE),
+        username: text(fields::USERNAME),
+        url: text(fields::URL),
+        notes: text(fields::NOTES),
+        tags: e.tags.clone(),
+        fields: custom,
+        has_password: e.get_password().is_some_and(|p| !p.is_empty()),
+        has_totp: has_totp(&e),
+    })
+}
+
+// ───────────────────────── Historial ─────────────────────────
+
+/// Una versión anterior, sin secretos.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionView {
+    /// Posición en el historial del fichero (0 = la más antigua).
+    index: usize,
+    /// Segundos desde 1970 (UTC) en que se guardó.
+    modified: Option<i64>,
+    /// Qué cambió con la edición que vino después.
+    changed: Vec<String>,
+    /// Qué es distinto de la versión actual.
+    differs: Vec<String>,
+    title: String,
+    username: String,
+    url: String,
+    notes: String,
+    tags: Vec<String>,
+    fields: Vec<FieldView>,
+    has_password: bool,
+    has_totp: bool,
+    attachments: Vec<String>,
+}
+
+/// Nombres de lo que es distinto entre dos versiones: `title`, `username`, `password`, `url`, `notes`,
+/// `totp`, `tags`, `attachments` o `custom:<nombre>`.
+fn differences(a: &EntryRef, b: &EntryRef) -> Vec<String> {
+    let value = |e: &EntryRef, name: &str| e.get(name).unwrap_or("").to_owned();
+    let mut out = Vec::new();
+    for (name, code) in [
+        (fields::TITLE, "title"),
+        (fields::USERNAME, "username"),
+        (fields::PASSWORD, "password"),
+        (fields::URL, "url"),
+        (fields::NOTES, "notes"),
+        (fields::OTP, "totp"),
+    ] {
+        if value(a, name) != value(b, name) {
+            out.push(code.to_owned());
+        }
+    }
+    let mut custom: Vec<&String> = a.fields.keys().chain(b.fields.keys()).filter(|k| is_custom_field(k)).collect();
+    custom.sort();
+    custom.dedup();
+    out.extend(custom.into_iter().filter(|k| a.fields.get(*k) != b.fields.get(*k)).map(|k| format!("custom:{k}")));
+    if a.tags != b.tags {
+        out.push("tags".into());
+    }
+    let files = |e: &EntryRef| -> Vec<(String, Vec<u8>)> {
+        let mut v: Vec<_> = e.attachments_named().map(|(n, a)| (n.to_owned(), a.data.get().clone())).collect();
+        v.sort();
+        v
+    };
+    if files(a) != files(b) {
+        out.push("attachments".into());
+    }
+    out
+}
+
+/// Los datos de una entrada (o de una versión suya) para consultarlos, sin secretos.
+fn version_view(e: &EntryRef, index: usize, changed: Vec<String>, differs: Vec<String>) -> VersionView {
+    let mut custom: Vec<FieldView> = e
+        .fields
+        .iter()
+        .filter(|(k, _)| is_custom_field(k))
+        .map(|(k, v)| FieldView {
+            name: k.clone(),
+            protected: v.is_protected(),
+            value: (!v.is_protected()).then(|| clip(v.get(), MAX_FIELD_TEXT)),
+        })
+        .collect();
+    custom.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut attachments: Vec<String> = e.attachments_named().map(|(n, _)| clip(n, MAX_ROW_TEXT)).collect();
+    attachments.sort();
+    VersionView {
+        index,
+        modified: e.times.last_modification.map(|t| t.and_utc().timestamp()),
+        changed,
+        differs,
+        title: clip(e.get_title().unwrap_or(""), MAX_ROW_TEXT),
+        username: clip(e.get_username().unwrap_or(""), MAX_FIELD_TEXT),
+        url: clip(e.get_url().unwrap_or(""), MAX_FIELD_TEXT),
+        notes: clip(e.get(fields::NOTES).unwrap_or(""), MAX_NOTES),
+        tags: e.tags.iter().take(16).map(|t| clip(t, 64)).collect(),
+        fields: custom,
+        has_password: e.get_password().is_some_and(|p| !p.is_empty()),
+        has_totp: has_totp(&e),
+        attachments,
+    }
+}
+
+/// Una entrada tal como está ahora, en modo consulta (la de la papelera).
+pub fn current_view(db: &Database, entry_id: &str) -> Result<VersionView> {
+    let e = db.entry(parse_entry_id(entry_id)?).ok_or(AppError::NotFound)?;
+    Ok(version_view(&e, 0, Vec::new(), Vec::new()))
+}
+
+/// Las versiones anteriores de una entrada, de la más reciente a la más antigua.
+pub fn history(db: &Database, entry_id: &str) -> Result<Vec<VersionView>> {
+    let current = db.entry(parse_entry_id(entry_id)?).ok_or(AppError::NotFound)?;
+    let count = current.history.as_ref().map_or(0, |h| h.get_entries().len());
+    let mut out = Vec::with_capacity(count);
+    for index in (0..count).rev() {
+        let e = current.historical(index).ok_or(AppError::NotFound)?;
+        let newer = current.historical(index + 1);
+        let changed = differences(&e, newer.as_ref().unwrap_or(&current));
+        out.push(version_view(&e, index, changed, differences(&e, &current)));
+    }
+    Ok(out)
+}
+
+/// Contraseña o campo de una versión anterior, para mostrarlo o copiarlo.
+pub fn version_secret(db: &Database, entry_id: &str, index: usize, field: &str) -> Result<Zeroizing<String>> {
+    let current = db.entry(parse_entry_id(entry_id)?).ok_or(AppError::NotFound)?;
+    let e = current.historical(index).ok_or(AppError::NotFound)?;
+    let name = match field {
+        "username" => fields::USERNAME,
+        "password" => fields::PASSWORD,
+        "url" => fields::URL,
+        "notes" => fields::NOTES,
+        other => other.strip_prefix("custom:").filter(|n| is_custom_field(n)).ok_or(AppError::NotFound)?,
+    };
+    Ok(Zeroizing::new(e.get(name).ok_or(AppError::NotFound)?.to_owned()))
 }
 
 // ───────────────────────── Secretos bajo demanda ─────────────────────────
@@ -503,7 +790,10 @@ pub fn secret(db: &Database, entry_id: &str, field: &str) -> Result<Zeroizing<St
 }
 
 fn totp_code(e: &EntryRef) -> Result<TotpView> {
-    let otp = e.get_otp().map_err(|_| AppError::msg("vaultNoTotp"))?;
+    let otp = e
+        .get_raw_otp_value()
+        .and_then(|uri| parse_totp(uri).ok())
+        .ok_or(AppError::msg("vaultNoTotp"))?;
     let c = otp.value_now().map_err(|_| AppError::msg("vaultNoTotp"))?;
     Ok(TotpView { code: c.code.clone(), valid_for: c.valid_for.as_secs(), period: c.period.as_secs() })
 }
@@ -767,7 +1057,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = open(&sample(dir.path(), tiny_png())).unwrap();
         let s = Session::default();
-        s.set("1".into(), db);
+        s.set("1".into(), db, [0; 32]);
         assert!(s.with("1", |_| Ok(())).is_ok());
         assert!(s.with("2", |_| Ok(())).is_err(), "otro vault no se sirve");
         assert!(!s.close_if_idle(Duration::from_secs(60)));

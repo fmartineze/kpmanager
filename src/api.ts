@@ -86,6 +86,8 @@ export interface EntryRow {
 
 /** El árbol del vault: nunca lleva contraseñas, notas ni semillas TOTP. */
 export interface VaultTree {
+  /** Cuántas entradas y carpetas hay en la papelera. */
+  trash?: number;
   root: string;
   groups: GroupNode[];
   entries: EntryRow[];
@@ -110,12 +112,84 @@ export interface EntryDetail {
   hasTotp: boolean;
   fields: FieldInfo[];
   attachments: { name: string; size: number }[];
+  historyCount: number;
+}
+
+/** Una versión anterior de una entrada, sin secretos. */
+export interface EntryVersion {
+  index: number;
+  modified: number | null;
+  /** Qué cambió con la edición siguiente: `password`, `username`…, `custom:<nombre>`. */
+  changed: string[];
+  /** Qué es distinto de la versión actual. */
+  differs: string[];
+  title: string;
+  username: string;
+  url: string;
+  notes: string;
+  tags: string[];
+  fields: FieldInfo[];
+  hasPassword: boolean;
+  hasTotp: boolean;
+  attachments: string[];
 }
 
 export interface Totp {
   code: string;
   validFor: number;
   period: number;
+}
+
+export interface EditStatus {
+  editable: boolean;
+  /** Error del backend que explica por qué es de solo lectura. */
+  reason: unknown | null;
+  upgrade: boolean;
+  /** Lo eliminado irá a la papelera del vault. */
+  recycleBin?: boolean;
+}
+
+export type Identity = { kind: "password"; password: string } | { kind: "hello" };
+
+/** Entrada completa para el formulario, sin los valores protegidos. */
+export interface EntryForm {
+  title: string;
+  username: string;
+  url: string;
+  notes: string;
+  tags: string[];
+  fields: FieldInfo[];
+  hasPassword: boolean;
+  hasTotp: boolean;
+}
+
+export type TotpInput =
+  | { kind: "keep" }
+  | { kind: "remove" }
+  | { kind: "manual"; secret: string }
+  | { kind: "scanned"; index: number };
+
+/** En cada campo, `null` = no tocar. */
+export interface EntryInput {
+  title: string | null;
+  username: string | null;
+  password: string | null;
+  url: string | null;
+  notes: string | null;
+  tags: string[] | null;
+  custom: { name: string; original: string | null; value: string | null; protected: boolean }[] | null;
+  totp: TotpInput;
+}
+
+export interface Saved {
+  tree: VaultTree;
+  id: string;
+}
+
+export interface ScannedOtp {
+  issuer: string;
+  account: string;
+  code: string;
 }
 
 export type ImportMode = "merge" | "replace";
@@ -142,6 +216,8 @@ export type DataAction = "folder" | "existing" | "default";
 export interface Settings {
   keepassxcPath: string | null;
   defaultKeyfile: string | null;
+  /** `.kdbx` que se copia para crear vaults nuevos. */
+  template: string | null;
 }
 
 export interface WatchedFolder {
@@ -242,6 +318,35 @@ export const api = {
   /** Copia desde Rust un informe de texto con las credenciales de esas entradas; devuelve cuántas incluye. */
   copyReport: (id: string, entries: string[], includeCustom: boolean, includeNotes: boolean, lang: string) =>
     invoke<number>("copy_report", { id, entries, includeCustom, includeNotes, lang }),
+  /** Comprueba si el vault abierto se puede reescribir sin perder nada (tarda: cifra una copia). */
+  editStatus: (id: string) => invoke<EditStatus>("edit_status", { id }),
+  entryForEdit: (id: string, entry: string) => invoke<EntryForm>("entry_for_edit", { id, entry }),
+  /** Con `entry` la modifica; sin ella crea una en `group`. `force`: aunque KeePassXC lo tenga abierto. */
+  saveEntry: (id: string, entry: string | null, group: string | null, input: EntryInput, force: boolean) =>
+    invoke<Saved>("save_entry", { id, entry, group, input, force }),
+  addGroup: (id: string, parent: string, name: string, force: boolean) => invoke<Saved>("add_group", { id, parent, name, force }),
+  entryHistory: (id: string, entry: string) => invoke<EntryVersion[]>("entry_history", { id, entry }),
+  revealVersionSecret: (id: string, entry: string, version: number, field: string) =>
+    invoke<string>("reveal_version_secret", { id, entry, version, field }),
+  copyVersionSecret: (id: string, entry: string, version: number, field: string) =>
+    invoke<void>("copy_version_secret", { id, entry, version, field }),
+  restoreVersion: (id: string, entry: string, version: number, force: boolean) =>
+    invoke<Saved>("restore_version", { id, entry, version, force }),
+  trashTree: (id: string) => invoke<VaultTree>("trash_tree", { id }),
+  trashEntry: (id: string, entry: string) => invoke<EntryVersion>("trash_entry", { id, entry }),
+  restoreItem: (id: string, item: string, force: boolean) => invoke<Saved>("restore_item", { id, item, force }),
+  /** Sin `item` vacía la papelera. */
+  purgeTrash: (id: string, item: string | null, identity: Identity, force: boolean) =>
+    invoke<Saved>("purge_trash", { id, item, identity, force }),
+  deleteEntry: (id: string, entry: string, identity: Identity, force: boolean) =>
+    invoke<Saved>("delete_entry", { id, entry, identity, force }),
+  /** Solo carpetas vacías. */
+  deleteGroup: (id: string, group: string, identity: Identity, force: boolean) =>
+    invoke<Saved>("delete_group", { id, group, identity, force }),
+  /** Lee los QR de la pantalla (la ventana se oculta un instante). */
+  scanQr: (id: string) => invoke<ScannedOtp[]>("scan_qr", { id }),
+  hasBackup: (id: string) => invoke<boolean>("has_backup", { id }),
+  restoreBackup: (id: string) => invoke<void>("restore_backup", { id }),
   openLink: (url: string) => invoke<void>("open_link", { url }),
   rdpTarget: (id: string, entry: string) => invoke<string>("rdp_target", { id, entry }),
   openRdp: (id: string, entry: string, passwordField: string | null) =>
@@ -252,6 +357,8 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   setKeepassxcPath: (path: string | null) => invoke<Settings>("set_keepassxc_path", { path }),
   setDefaultKeyfile: (path: string | null) => invoke<Settings>("set_default_keyfile", { path }),
+  setTemplate: (path: string | null) => invoke<Settings>("set_template", { path }),
+  createFromTemplate: (name: string, folder: string) => invoke<Vault>("create_from_template", { name, folder }),
   detectKeepassxc: () => invoke<Settings>("detect_keepassxc"),
   listWatched: () => invoke<WatchedView>("list_watched"),
   clearIgnored: () => invoke<void>("clear_ignored"),

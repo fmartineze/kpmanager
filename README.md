@@ -29,13 +29,14 @@ Si trabajas con muchos clientes y guardas las credenciales de cada uno en su pro
 
 **KP Manager** reúne todos esos vaults en una sola lista. Buscas el cliente, pulsas **Enter** y recorres su vault desde la propia app (o **Mayús + Enter** para abrirlo en KeePassXC, ya desbloqueado).
 
-> KP Manager **no guarda las contraseñas de tus sitios web**: siguen en tus `.kdbx`. Solo recuerda dónde está cada vault y, si quieres, con qué contraseña y keyfile se abre, y lo guarda todo cifrado. Al navegar un vault lo lee en **solo lectura** y en memoria; no escribe nunca en el fichero.
+> KP Manager **no guarda las contraseñas de tus sitios web**: siguen en tus `.kdbx`. Solo recuerda dónde está cada vault y, si quieres, con qué contraseña y keyfile se abre, y lo guarda todo cifrado. Al navegar un vault lo lee en memoria; solo escribe en el fichero cuando **tú guardas un cambio** (ver [Editar y añadir](#editar-y-añadir)).
 
 ## Características
 
 - 🔎 **Búsqueda instantánea** mientras escribes, sin distinguir mayúsculas ni acentos.
 - ⌨️ **Todo con teclado:** escribe, flechas ↑↓ y **Enter** para abrir.
-- 🗂️ **Navega el vault sin abrir KeePassXC:** grupos, entradas con sus iconos, búsqueda, copiar usuario/contraseña/código TOTP, notas en **Markdown** y descarga de **adjuntos**. Solo lectura.
+- 🗂️ **Navega el vault sin abrir KeePassXC:** grupos, entradas con sus iconos, búsqueda, copiar usuario/contraseña/código TOTP, notas en **Markdown** y descarga de **adjuntos**.
+- ✏️ **Edita y añade:** entradas y carpetas nuevas, generador de contraseñas y códigos TOTP **leídos del QR que tengas en pantalla**, con comprobación de compatibilidad y copia `.bak`.
 - 🖥️ **SSH y Escritorio remoto con una tecla** desde la dirección de una entrada (consola o PuTTY), con puertos opcionales en campos personalizados.
 - 📤 **Informe para compartir:** copia en texto las credenciales de una entrada, o de las que elijas de una carpeta, para pegarlas en una herramienta de compartir secretos con enlaces que caducan (Password Pusher y similares). Con avisos de seguridad; sin pasar por el historial de Windows y con borrado automático del portapapeles.
 - 📦 **Exportar a un `.kdbx` nuevo:** una carpeta entera (con todo su contenido) o una entrada suelta, a un fichero propio e independiente protegido con la contraseña que elijas, con sugerencias de contraseñas memorables.
@@ -83,11 +84,27 @@ Linux y macOS no están disponibles todavía; el código está preparado para el
 
 Escribe parte del nombre del cliente y pulsa **Enter** (o haz clic en su fila): el vault se abre **dentro de la app**, con sus grupos y entradas. Si el cliente no tiene contraseña ni keyfile guardadas, se abre directamente en KeePassXC. Con **Mayús + Enter** (o el botón «Abrir en KeePassXC» dentro del vault) se abre siempre en KeePassXC, ya desbloqueado.
 
-Dentro del vault: `↑` `↓` y **Enter** para moverte y abrir, **Retroceso** para subir un nivel y **Esc** para volver a la lista de clientes (también hay un botón de inicio). La búsqueda incluye carpetas y entradas. Las entradas sin título se muestran con su usuario. En cada entrada (o desde la carpeta, eligiendo cuáles) puedes generar un **informe para compartir**: aparece un aviso para que lo envíes con una herramienta de secretos con enlace que caduque y no por correo ni chat. En cada entrada puedes **copiar** el usuario, la contraseña, el código de un solo uso (TOTP) o las notas, **mostrar** la contraseña unos segundos, abrir la dirección (se te muestra el enlace real antes) y **guardar los adjuntos**. Las notas se leen como **Markdown** (puedes cambiar a texto plano). Es de solo lectura: para editar, abre el vault en KeePassXC.
+Dentro del vault: `↑` `↓` y **Enter** para moverte y abrir, **Retroceso** para subir un nivel y **Esc** para volver a la lista de clientes (también hay un botón de inicio). La búsqueda incluye carpetas y entradas. Las entradas sin título se muestran con su usuario. En cada entrada (o desde la carpeta, eligiendo cuáles) puedes generar un **informe para compartir**: aparece un aviso para que lo envíes con una herramienta de secretos con enlace que caduque y no por correo ni chat. En cada entrada puedes **copiar** el usuario, la contraseña, el código de un solo uso (TOTP) o las notas, **mostrar** la contraseña unos segundos, abrir la dirección (se te muestra el enlace real antes) y **guardar los adjuntos**. Las notas se leen como **Markdown** (puedes cambiar a texto plano). Para mover, renombrar carpetas o gestionar adjuntos, abre el vault en KeePassXC.
 
 También puedes **exportar** una carpeta entera (con todo su contenido) o una entrada suelta a un `.kdbx` nuevo e independiente: se te pide una contraseña propia para protegerlo (con sugerencias de contraseñas memorables para elegir), distinta de la de este vault.
 
 **Dentro de una entrada** también se maneja con el teclado: `↑` `↓` recorren los campos y una línea al pie muestra las acciones disponibles. Con un campo resaltado, **C** lo copia y **V** muestra u oculta la contraseña; **Enter** abre las notas ampliadas (Markdown o texto) o, sobre la dirección, abre el enlace; **Mayús + Enter** abre el vault en KeePassXC.
+
+#### Vaults nuevos desde una plantilla
+
+Elige un `.kdbx` como plantilla en **Ajustes → Vaults**. Después, en **Añadir vault → Crear desde la plantilla**, indica nombre y carpeta: se copia (sin sobrescribir nunca), se da de alta y se abre su ficha para guardar la contraseña, que es la de la plantilla.
+
+#### Editar y añadir
+
+Dentro de un vault tienes **Nueva entrada** (`Mayús + N`) y **Nueva carpeta** (`Mayús + F`) al pie de la lista, y **Editar** (`F2`) en la ficha de cada entrada. Se guarda con `Ctrl + S`.
+
+- **Código de un solo uso:** «Leer QR de la pantalla» oculta un instante la ventana, busca el QR en todos los monitores y te enseña servicio, cuenta y código actual para que confirmes. La captura no pasa por el portapapeles ni por el disco. También puedes escribir la clave a mano. No admite HOTP ni el QR de «exportar cuentas» de Google Authenticator.
+- **Historial:** cada edición guarda la versión anterior en la entrada, respetando los límites del vault. Con **Historial** (`H`), al pie de la ficha, ves las versiones, copias sus datos y **restauras** una; la actual pasa al historial, así que se puede deshacer. Los adjuntos no se restauran.
+- **Solo si es seguro:** al abrir un vault la app lo guarda *en memoria* y lo compara con el original. Si algo se perdería, o el formato es anterior a KDBX 4, se queda en **solo lectura** y te dice por qué. Un KDBX 4.0 pasa a 4.1 al guardar por primera vez.
+- **Copia previa:** antes del primer cambio de cada apertura se crea `nombre.kdbx.bak` junto al vault (no se detecta como vault). Si el fichero deja de abrirse, la app ofrece restaurarlo y conserva el dañado como `.damaged`. La copia contiene las contraseñas anteriores y, si la carpeta se sincroniza, se sincroniza con ella.
+- **Eliminar:** entradas y carpetas vacías (`Supr`), confirmando con la contraseña maestra o Windows Hello. Van a la papelera del vault; si la tiene desactivada, se borran del todo.
+- **Papelera:** la última carpeta de la principal; desde ella se consulta lo eliminado, se **restaura** a su carpeta, se elimina definitivamente o se vacía (estas dos, con la misma confirmación).
+- **Sin pisar cambios:** si el fichero cambió desde que lo abriste no se guarda, y si KeePassXC lo tiene abierto te avisa antes.
 
 #### Conectar por SSH o Escritorio remoto
 
@@ -182,11 +199,11 @@ En **Ajustes → General → Inicio** puedes hacer que KP Manager arranque con e
 - **Cifrado:** tu contraseña maestra se convierte en una clave con **Argon2id** y todo se cifra con **XChaCha20-Poly1305**. Nada se guarda en texto claro.
 - **Contraseñas hacia KeePassXC:** viajan por la entrada estándar del proceso, **nunca** en la línea de comandos, donde cualquier programa podría verlas.
 - **Windows Hello:** la contraseña maestra se guarda cifrada con una clave que solo Windows entrega tras autenticarte con Hello. Copiar los ficheros de la app no sirve para abrirla.
-- **Tus `.kdbx` no se modifican nunca.** Al navegar un vault se lee en solo lectura; el contenido descifrado vive solo en memoria y se descarta al volver atrás, al bloquear, al ocultar la ventana (si lo tienes activado) o tras 5 minutos sin actividad.
+- **Tus `.kdbx` solo cambian cuando guardas tú.** Se escribe en un temporal, se verifica reabriéndolo y entonces sustituye al original. El contenido descifrado vive solo en memoria y se descarta al volver atrás, al bloquear, al ocultar la ventana (si lo tienes activado) o tras 5 minutos sin actividad.
 - **Las contraseñas no llegan a la interfaz** salvo que pulses «Mostrar» (y se vuelven a ocultar a los 10 s). **Copiar** se hace desde el núcleo de la app, la semilla TOTP nunca sale de él, y el portapapeles se vacía solo (15 s por defecto) **si sigue conteniendo lo copiado**. En Windows no queda en el historial (Win+V) ni se sincroniza con la nube.
 - **Los vaults se tratan como contenido no fiable.** Las notas en Markdown se sanean (sin HTML, imágenes, scripts ni estilos); los enlaces se muestran con su dirección real antes de abrirse y solo se abren `http`, `https` y `mailto`; los iconos se validan; los adjuntos se guardan con un nombre saneado, eligiendo tú la ubicación y marcados como descargados de Internet; y un `.kdbx` que declare una derivación de clave desorbitada se rechaza antes de consumir memoria.
 - **Capturas:** la ventana de KP Manager se excluye de las capturas de pantalla y de compartir pantalla (desactivable en **Ajustes → Seguridad**).
-- **Límites conocidos:** como en cualquier aplicación, un volcado de memoria o el fichero de intercambio de Windows podrían contener datos descifrados mientras el vault está abierto. No compatible aún: claves YubiKey (desafío-respuesta) ni editar el vault.
+- **Límites conocidos:** como en cualquier aplicación, un volcado de memoria o el fichero de intercambio de Windows podrían contener datos descifrados mientras el vault está abierto. No compatible aún: claves YubiKey (desafío-respuesta) ni mover entradas o gestionar adjuntos.
 - **Sin cuentas ni telemetría.** La única conexión a internet es una consulta anónima a GitHub para saber si hay una versión nueva; no envía ningún dato tuyo y se puede desactivar en **Ajustes → Acerca de → Actualizaciones**.
 
 Dónde guarda sus datos (en `%APPDATA%\kpmanager\KPManager\config`):

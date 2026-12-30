@@ -58,6 +58,9 @@ pub struct Settings {
     /// Keyfile que se ofrece al crear o editar un vault.
     #[serde(default)]
     pub default_keyfile: Option<PathBuf>,
+    /// `.kdbx` que se copia para crear vaults nuevos.
+    #[serde(default)]
+    pub template: Option<PathBuf>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

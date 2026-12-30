@@ -28,6 +28,7 @@ export function SettingsDialog({ onClose, onPrefs, onReset, onImported }: Props)
   const [tab, setTab] = useState<Tab>("general");
   const [exe, setExe] = useState("");
   const [keyfile, setKeyfile] = useState("");
+  const [template, setTemplate] = useState("");
   const [newPw, setNewPw] = useState("");
   const [helloPw, setHelloPw] = useState("");
   const [hello, setHello] = useState<HelloStatus | null>(null);
@@ -59,6 +60,7 @@ export function SettingsDialog({ onClose, onPrefs, onReset, onImported }: Props)
     api.getSettings().then((s) => {
       setExe(s.keepassxcPath ?? "");
       setKeyfile(s.defaultKeyfile ?? "");
+      setTemplate(s.template ?? "");
     });
     api.helloStatus().then(setHello);
     api.dataLocation().then(setDataLoc).catch(() => {});
@@ -106,6 +108,18 @@ export function SettingsDialog({ onClose, onPrefs, onReset, onImported }: Props)
       const s = await api.setDefaultKeyfile(value || null);
       setKeyfile(s.defaultKeyfile ?? "");
       setMsg(s.defaultKeyfile ? t("settings.keyfileSaved") : t("settings.keyfileCleared"));
+    });
+
+  const browseTemplate = async () => {
+    const sel = await open({ multiple: false, directory: false, filters: [{ name: "KeePass", extensions: ["kdbx"] }] });
+    if (typeof sel === "string") saveTemplate(sel);
+  };
+
+  const saveTemplate = (value: string) =>
+    run(async () => {
+      const s = await api.setTemplate(value || null);
+      setTemplate(s.template ?? "");
+      setMsg(s.template ? t("settings.templateSaved") : t("settings.templateCleared"));
     });
 
   const changePrefs = (patch: Partial<PrefsUpdate>) =>
@@ -459,6 +473,20 @@ export function SettingsDialog({ onClose, onPrefs, onReset, onImported }: Props)
                 <button className="btn btn-secondary btn-sm" onClick={() => saveKeyfile(keyfile)}>{t("common.save")}</button>
                 {keyfile && <button className="btn btn-ghost btn-sm" onClick={() => saveKeyfile("")}>{t("common.remove")}</button>}
               </div>
+            </div>
+
+            <div className="section">
+              <span className="section-title">{t("settings.template")}</span>
+              <div className="help">{t("settings.templateHelp")}</div>
+              <div className="input-row">
+                <div className="input"><input className="input-el mono" value={template} readOnly placeholder={t("settings.templateNone")} /></div>
+                <button className="btn btn-secondary" onClick={browseTemplate}>{t("common.browse")}</button>
+              </div>
+              {template && (
+                <div className="btns">
+                  <button className="btn btn-ghost btn-sm" onClick={() => saveTemplate("")}>{t("common.remove")}</button>
+                </div>
+              )}
             </div>
 
             <div className="section">

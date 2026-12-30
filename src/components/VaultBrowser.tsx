@@ -1,15 +1,21 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { api, entryName, EntryDetail, EntryRow, errMsg, GroupNode, Prefs, Totp, Vault, VaultTree } from "../api";
+import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { api, EditStatus, entryName, EntryDetail, EntryRow, errMsg, GroupNode, Prefs, Totp, Vault, VaultTree } from "../api";
 import { useT } from "../i18n";
 import {
-  IconBack, IconClock, IconCopy, IconDownload, IconExpand, IconExport, IconExternal, IconEye, IconEyeOff, IconHome, IconPaperclip, IconReport, IconTerminal, IconX,
+  IconBack, IconClock, IconCopy, IconDownload, IconEdit, IconExpand, IconExport, IconExternal, IconEye, IconEyeOff, IconHome, IconPaperclip, IconReport, IconTerminal, IconTrash, IconX,
 } from "./Icons";
 import { Markdown } from "./Markdown";
 import { Modal } from "./Modal";
-import { Alert, KeyHints, Note } from "./ui";
+import { Alert, Note } from "./ui";
+import { Toolbar, Tool } from "./Toolbar";
 import { ReportDialog } from "./ReportDialog";
 import { ExportDialog, ExportTarget } from "./ExportDialog";
 import { VaultIcon } from "./VaultIcon";
+import { EntryForm } from "./EntryForm";
+import { FolderDialog } from "./FolderDialog";
+import { HistoryView } from "./HistoryView";
+import { DeleteDialog, Doomed } from "./DeleteDialog";
+import { TrashView } from "./TrashView";
 
 const norm = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 const REVEAL_MS = 10_000; // una contraseña mostrada se vuelve a ocultar sola
@@ -24,11 +30,13 @@ interface Props {
   onBack: () => void;
   onOpenKeepass: () => void;
   notify: Notify;
+  /** El árbol tras guardar un cambio. */
+  onTree: (tree: VaultTree) => void;
 }
 
-type Item = { kind: "group"; g: GroupNode } | { kind: "entry"; e: EntryRow };
+type Item = { kind: "group"; g: GroupNode } | { kind: "entry"; e: EntryRow } | { kind: "trash" };
 
-export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify }: Props) {
+export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify, onTree }: Props) {
   const t = useT();
   const [path, setPath] = useState<string[]>([tree.root]);
   const [entry, setEntry] = useState<EntryRow | null>(null);
@@ -41,8 +49,29 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
   const [report, setReport] = useState<{ rows: EntryRow[]; where: string } | null>(null);
   // Exportar a un .kdbx nuevo: la carpeta actual (con todo su contenido) o una entrada suelta.
   const [exportTarget, setExportTarget] = useState<{ target: ExportTarget; where: string } | null>(null);
+  // Edición: solo cuando Rust confirma que el fichero se puede reescribir sin perder nada.
+  const [edit, setEdit] = useState<EditStatus | null>(null);
+  const [form, setForm] = useState<{ entry: EntryRow | null; group: string } | null>(null);
+  const [newFolder, setNewFolder] = useState(false);
+  const [history, setHistory] = useState<EntryRow | null>(null);
+  const [doomed, setDoomed] = useState<Doomed | null>(null);
+  const [trash, setTrash] = useState(false);
+  const [rev, setRev] = useState(0); // cambia al guardar para que la ficha se vuelva a leer
   const deferred = useDeferredValue(query);
   const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setEdit(null);
+    api
+      .editStatus(vault.id)
+      .then((s) => alive && setEdit(s))
+      .catch((e) => alive && setEdit({ editable: false, upgrade: false, reason: e }));
+    return () => {
+      alive = false;
+    };
+  }, [vault.id]);
+  const canEdit = !!edit?.editable;
 
   const byId = useMemo(() => new Map(tree.groups.map((g) => [g.id, g])), [tree]);
   const here = path[path.length - 1];
@@ -87,7 +116,8 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
     }
     const groups = tree.groups.filter((g) => g.parent === here && (showEmpty || filled.has(g.id))).sort((a, b) => cmp(a.name, b.name));
     const entries = tree.entries.filter((e) => e.group === here).sort((a, b) => cmp(entryName(a), entryName(b)));
-    return [...groups.map((g): Item => ({ kind: "group", g })), ...entries.map((e): Item => ({ kind: "entry", e }))];
+    const bin: Item[] = here === tree.root && tree.trash ? [{ kind: "trash" }] : [];
+    return [...groups.map((g): Item => ({ kind: "group", g })), ...entries.map((e): Item => ({ kind: "entry", e })), ...bin];
   }, [tree, here, deferred, showEmpty, filled]);
 
   // Subgrupos vacíos de este grupo que no se muestran (solo al explorar, no al buscar).
@@ -104,6 +134,23 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
     if (!entry) searchRef.current?.focus();
   }, [entry]);
 
+  // Solo se eliminan carpetas sin nada dentro.
+  const isEmptyFolder = (id: string) =>
+    id !== tree.root && !tree.entries.some((e) => e.group === id) && !tree.groups.some((g) => g.parent === id);
+  const deletion = (kind: "entry" | "group", id: string, name: string, group: string, onDone: () => void): Doomed => ({
+    title: t(kind === "entry" ? "delete.entryTitle" : "delete.folderTitle"),
+    where: [vault.client, groupPath(group)].filter(Boolean).join(" › "),
+    text: t(edit?.recycleBin !== false ? "delete.recycleText" : "delete.foreverText", { name }),
+    done: t(edit?.recycleBin !== false ? "delete.recycled" : "delete.done"),
+    run: (identity, force) => (kind === "entry" ? api.deleteEntry : api.deleteGroup)(vault.id, id, identity, force),
+    onDone,
+  });
+  const doomEntry = (row: EntryRow) =>
+    setDoomed(deletion("entry", row.id, entryName(row) || t("vault.untitled"), row.group, () => setEntry(null)));
+  // Si se estaba dentro de la carpeta eliminada, se sube un nivel.
+  const doomGroup = (id: string) =>
+    setDoomed(deletion("group", id, byId.get(id)?.name || t("vault.untitled"), id, () => setPath((p) => (p.includes(id) ? p.slice(0, p.indexOf(id)) : p))));
+
   const up = useCallback(() => {
     if (query) setQuery("");
     else if (path.length > 1) setPath((p) => p.slice(0, -1));
@@ -111,6 +158,7 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
   }, [query, path.length, onBack]);
 
   const pick = (it: Item) => {
+    if (it.kind === "trash") return setTrash(true);
     if (it.kind === "group") {
       // Ruta completa desde la raíz: al venir de una búsqueda la carpeta puede estar en cualquier sitio.
       const chain: string[] = [];
@@ -124,7 +172,7 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
   // fila resaltada (con el foco en un botón, Enter ya lo pulsa él) y Mayús+E exporta la carpeta actual.
   // Con un diálogo encima no se toca nada.
   useEffect(() => {
-    if (entry || report || exportTarget || link) return;
+    if (entry || report || exportTarget || link || form || newFolder || doomed || trash) return;
     const h = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       const tag = el.tagName;
@@ -138,6 +186,22 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
         up();
       } else if (e.key === "Escape" && tag !== "INPUT") {
         escape();
+      } else if (canEdit && e.key === "Delete" && !query && !items.length && isEmptyFolder(here)) {
+        // Dentro de una carpeta vacía, Supr la elimina.
+        e.preventDefault();
+        doomGroup(here);
+      } else if (canEdit && e.key === "Delete" && !query && items[cur] && items[cur].kind !== "trash") {
+        const it = items[cur];
+        e.preventDefault();
+        if (it.kind === "entry") doomEntry(it.e);
+        else if (it.kind === "group" && isEmptyFolder(it.g.id)) doomGroup(it.g.id);
+        else notify(t("err.editNotEmpty"), "error");
+      } else if (canEdit && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !query && (e.key === "N" || e.key === "n")) {
+        e.preventDefault();
+        setForm({ entry: null, group: here });
+      } else if (canEdit && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !query && (e.key === "F" || e.key === "f")) {
+        e.preventDefault();
+        setNewFolder(true);
       } else if (e.key === "Enter" && tag !== "INPUT" && tag !== "BUTTON" && tag !== "A" && items[cur]) {
         e.preventDefault();
         if (e.shiftKey) onOpenKeepass();
@@ -226,11 +290,88 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
   // Nombre propio de la carpeta actual (el del cliente si es la raíz del vault): nivel superior del fichero exportado.
   const hereName = here === tree.root ? vault.client : byId.get(here)?.name || vault.client;
 
+  if (form) {
+    return (
+      <EntryForm
+        vaultId={vault.id}
+        entryId={form.entry?.id ?? null}
+        groupId={form.group}
+        where={[vault.client, groupPath(form.group)].filter(Boolean).join(" › ")}
+        upgrade={!!edit?.upgrade}
+        notify={notify}
+        onCancel={() => setForm(null)}
+        onSaved={(next, id) => {
+          onTree(next);
+          setEdit((s) => s && { ...s, upgrade: false });
+          setRev((r) => r + 1);
+          setEntry(next.entries.find((e) => e.id === id) ?? null);
+          setForm(null);
+        }}
+      />
+    );
+  }
+
+  const deleteDialog = doomed && (
+    <DeleteDialog
+      target={doomed}
+      upgrade={!!edit?.upgrade}
+      notify={notify}
+      onClose={() => setDoomed(null)}
+      onDeleted={(next) => {
+        onTree(next);
+        setEdit((s) => s && { ...s, upgrade: false });
+      }}
+    />
+  );
+
+  if (trash) {
+    return (
+      <TrashView
+        vaultId={vault.id}
+        client={vault.client}
+        prefs={prefs}
+        canEdit={canEdit}
+        upgrade={!!edit?.upgrade}
+        notify={notify}
+        onClose={() => setTrash(false)}
+        onChanged={(next) => {
+          onTree(next);
+          setEdit((s) => s && { ...s, upgrade: false });
+        }}
+      />
+    );
+  }
+
+  if (history) {
+    return (
+      <HistoryView
+        vaultId={vault.id}
+        row={history}
+        where={[vault.client, groupPath(history.group)].filter(Boolean).join(" › ")}
+        prefs={prefs}
+        canRestore={canEdit}
+        upgrade={!!edit?.upgrade}
+        notify={notify}
+        onClose={() => setHistory(null)}
+        onRestored={(next) => {
+          onTree(next);
+          setEdit((s) => s && { ...s, upgrade: false });
+          setRev((r) => r + 1);
+          setEntry(next.entries.find((e) => e.id === history.id) ?? null);
+          setHistory(null);
+        }}
+      />
+    );
+  }
+
   if (entry) {
     return (
       <>
         <EntryView
-          key={entry.id}
+          key={`${entry.id}:${rev}`}
+          onEdit={canEdit ? () => setForm({ entry, group: entry.group }) : undefined}
+          onHistory={() => setHistory(entry)}
+          onDelete={canEdit ? () => doomEntry(entry) : undefined}
           vault={vault}
           row={entry}
           prefs={prefs}
@@ -240,7 +381,7 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
           onHome={onBack}
           onLink={setLink}
           notify={notify}
-          paused={!!report || !!exportTarget || !!link || !!ssh}
+          paused={!!report || !!exportTarget || !!link || !!ssh || !!doomed}
           onOpenKeepass={onOpenKeepass}
           onSsh={(kind, target, options) => setSsh({ kind, target, options, stage: "ask" })}
           onReport={() => setReport({ rows: [entry], where: groupPath(entry.group) })}
@@ -253,6 +394,7 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
         />
         {confirmLink}
         {confirmSsh}
+        {deleteDialog}
         {reportDialog}
         {exportDialog}
       </>
@@ -311,7 +453,7 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
 
       <div className="pn lst vb-list">
       <span className="lg">{t("c.entries")}</span>
-      <span className="lg r"><b>{String(items.length).padStart(2, "0")}</b></span>
+      <span className="lg r"><b>{String(items.filter((it) => it.kind !== "trash").length).padStart(2, "0")}</b></span>
       {items.length === 0 && !hiddenEmpty ? (
         query ? (
           <div className="list">
@@ -329,6 +471,20 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
       ) : (
         <div className="list">
           {items.map((it, i) => {
+            if (it.kind === "trash") {
+              return (
+                <Fragment key="trash">
+                  {hiddenEmpty > 0 && emptyNote}
+                  <div data-idx={i} className={`row ${i === cur ? "is-focus" : ""}`}>
+                    <button className="row-main" onClick={() => pick(it)}>
+                      <span className="vicon group"><IconTrash className="s16" /></span>
+                      <span className="row-text"><span className="row-name">{t("trash.title")}</span></span>
+                      <span className="tag-badge">{tree.trash}</span>
+                    </button>
+                  </div>
+                </Fragment>
+              );
+            }
             const isGroup = it.kind === "group";
             const title = (isGroup ? it.g.name : entryName(it.e)) || t("vault.untitled");
             // Sin título se muestra el usuario como nombre: no se repite debajo.
@@ -356,19 +512,44 @@ export function VaultBrowser({ vault, tree, prefs, onBack, onOpenKeepass, notify
               </div>
             );
           })}
-          {hiddenEmpty > 0 && emptyNote}
+          {hiddenEmpty > 0 && items[items.length - 1]?.kind !== "trash" && emptyNote}
         </div>
       )}
+      {!edit && <div className="vb-readonly">{t("edit.checking")}</div>}
+      {edit && !edit.editable && (
+        <div className="vb-readonly">{t("edit.readOnly", { why: errMsg(edit.reason) })}</div>
+      )}
       </div>
-      {items.length > 0 && !link && !report && !exportTarget && (
-        <KeyHints
-          items={[
-            ...(path.length > 1 ? ([["Backspace", t("hint.up")]] as [string, string][]) : []),
-            ["Shift+Enter", t("hint.keepass")],
-            ...(query ? [] : ([["Shift+E", t("hint.export")]] as [string, string][])),
-          ]}
+      {newFolder && (
+        <FolderDialog
+          vaultId={vault.id}
+          parentId={here}
+          where={[vault.client, groupPath(here)].filter(Boolean).join(" › ")}
+          upgrade={!!edit?.upgrade}
+          notify={notify}
+          onClose={() => setNewFolder(false)}
+          onSaved={(next) => {
+            onTree(next);
+            setEdit((s) => s && { ...s, upgrade: false });
+            setShowEmpty(true); // la carpeta nueva está vacía: que se vea
+          }}
         />
       )}
+      {deleteDialog}
+      <Toolbar
+        items={[
+          path.length > 1 && !query && { k: "⌫", label: t("tool.up"), onClick: up },
+          items.length > 0 && { k: "⇧↵", label: "KeePassXC", onClick: onOpenKeepass, title: t("hint.keepass") },
+          !query && {
+            k: "⇧E",
+            label: t("hint.export"),
+            onClick: () => setExportTarget({ target: { kind: "group", groupId: here, name: hereName }, where: groupPath(here) }),
+          },
+          canEdit && !query && { k: "⇧N", label: t("tool.entry"), onClick: () => setForm({ entry: null, group: here }), pri: true, title: t("edit.newEntry") },
+          canEdit && !query && { k: "⇧F", label: t("tool.folder"), onClick: () => setNewFolder(true), title: t("edit.newFolder") },
+          canEdit && !query && isEmptyFolder(here) && { k: t("delete.key"), label: t("delete.go"), onClick: () => doomGroup(here), danger: true, title: t("delete.folderTitle") },
+        ]}
+      />
       {confirmLink}
       {reportDialog}
       {exportDialog}
@@ -557,6 +738,10 @@ interface EntryProps {
   onSsh: (kind: "ssh" | "rdp", target: string, options: PassOption[]) => void;
   /** Shift+Enter: abre el vault en KeePassXC. */
   onOpenKeepass: () => void;
+  /** Sin ella, el vault es de solo lectura. */
+  onEdit?: () => void;
+  onHistory: () => void;
+  onDelete?: () => void;
 }
 
 const NOTES_KEY = "kp.notesMode";
@@ -570,7 +755,7 @@ const readMode = (): "md" | "text" => {
 
 const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
-function EntryView({ vault, row, prefs, groupName, custom, onBack, onHome, onLink, notify, paused, onReport, onExport, onSsh, onOpenKeepass }: EntryProps) {
+function EntryView({ vault, row, prefs, groupName, custom, onBack, onHome, onLink, notify, paused, onReport, onExport, onSsh, onOpenKeepass, onEdit, onHistory, onDelete }: EntryProps) {
   const t = useT();
   const [d, setD] = useState<EntryDetail | null>(null);
   const [error, setError] = useState("");
@@ -627,6 +812,37 @@ function EntryView({ vault, row, prefs, groupName, custom, onBack, onHome, onLin
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [halt, onExport]);
+
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (halt || e.defaultPrevented || e.key !== "F2" || !onEdit) return;
+      e.preventDefault();
+      onEdit();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [halt, onEdit]);
+
+  const hasHistory = !!d?.historyCount;
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (halt || e.defaultPrevented || !hasHistory || e.ctrlKey || e.altKey || e.metaKey || e.key.toLowerCase() !== "h") return;
+      e.preventDefault();
+      onHistory();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [halt, hasHistory, onHistory]);
+
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (halt || e.defaultPrevented || e.key !== "Delete" || !onDelete) return;
+      e.preventDefault();
+      onDelete();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [halt, onDelete]);
 
   // Campos navegables con ↑ ↓, en el orden en que se ven.
   const order = useMemo(() => {
@@ -822,6 +1038,11 @@ function EntryView({ vault, row, prefs, groupName, custom, onBack, onHome, onLin
             <span className="vb-name">{entryName(row) || t("vault.untitled")}</span>
             <span className="crumbs"><span className="crumb on">{[vault.client, groupName].filter(Boolean).join(" › ")}</span></span>
           </div>
+          {onEdit && (
+            <button className="btn btn-icon" onClick={onEdit} aria-label={t("edit.tip")}>
+              <IconEdit /><span className="tip end">{t("edit.tip")}</span>
+            </button>
+          )}
           <button className="btn btn-icon" onClick={onReport} aria-label={t("report.tip")}>
             <IconReport /><span className="tip end">{t("report.tip")}</span>
           </button>
@@ -898,12 +1119,6 @@ function EntryView({ vault, row, prefs, groupName, custom, onBack, onHome, onLin
           </>
         )}
       </div>
-      {fi === "notes" && !halt && (
-        <div className="kbd-hint" aria-live="polite">
-          <span><kbd>Enter</kbd> {t("vault.hintExpand")}</span>
-          <span><kbd>C</kbd> {t("hint.copy")}</span>
-        </div>
-      )}
       {expanded && d?.notes && (
         <NotesFull
           text={d.notes}
@@ -915,21 +1130,35 @@ function EntryView({ vault, row, prefs, groupName, custom, onBack, onHome, onLin
           onClose={() => setExpanded(false)}
         />
       )}
-      {!halt && fi !== "url" && fi !== "notes" && (
-        <KeyHints
-          items={
-            fi && !fi.startsWith("att:")
-              ? [["C", t("hint.copy")], ...(isSecretField(fi) ? ([["V", t(fi in shown ? "hint.hide" : "hint.reveal")]] as [string, string][]) : [])]
-              : [["Backspace", t("hint.back")], ["Esc", t("hint.home")], ["Shift+Enter", t("hint.keepass")], ["Shift+E", t("hint.export")]]
-          }
+      {!halt && (
+        <Toolbar
+          items={[
+            ...((fi === "url"
+              ? [
+                  { k: "↵", label: t("tool.open"), onClick: () => d?.url && onLink(d.url), title: t("vault.hintOpenUrl") },
+                  sshTarget && { k: "S", label: "SSH", onClick: () => onSsh("ssh", sshTarget, passOptions()) },
+                  rdpTarget && { k: "T", label: "RDP", onClick: () => onSsh("rdp", rdpTarget, passOptions()) },
+                ]
+              : fi === "notes"
+                ? [
+                    { k: "↵", label: t("tool.expand"), onClick: () => setExpanded(true) },
+                    { k: "C", label: t("hint.copy"), onClick: () => copy("notes") },
+                  ]
+                : fi && !fi.startsWith("att:")
+                  ? [
+                      { k: "C", label: t("hint.copy"), onClick: () => copy(fi) },
+                      isSecretField(fi) && { k: "V", label: t(fi in shown ? "hint.hide" : "hint.reveal"), onClick: () => toggle(fi) },
+                    ]
+                  : [
+                      { k: "⌫", label: t("hint.back"), onClick: onBack },
+                      { k: "Esc", label: t("hint.home"), onClick: onHome },
+                      { k: "⇧↵", label: "KeePassXC", onClick: onOpenKeepass, title: t("hint.keepass") },
+                      { k: "⇧E", label: t("hint.export"), onClick: onExport },
+                    ]) as (Tool | false | null)[]),
+            hasHistory && { k: "H", label: t("history.title"), onClick: onHistory },
+            onDelete && { k: t("delete.key"), label: t("delete.go"), onClick: onDelete, danger: true, title: t("delete.entryTitle") },
+          ]}
         />
-      )}
-      {fi === "url" && !halt && (
-        <div className="kbd-hint" aria-live="polite">
-          <span><kbd>Enter</kbd> {t("vault.hintOpenUrl")}</span>
-          {sshTarget && <span><kbd>S</kbd> {t("vault.hintOpenSsh")}</span>}
-          {rdpTarget && <span><kbd>T</kbd> {t("vault.hintOpenRdp")}</span>}
-        </div>
       )}
     </>
   );

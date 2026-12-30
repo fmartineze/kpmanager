@@ -49,6 +49,17 @@ export function generatePassphrase(words = 4): string {
   return [...chosen.map(cap), n].join("-");
 }
 
+/** Una contraseña de caracteres al azar, sin los que se confunden al leerlos (0/O, 1/l/I). */
+export function generatePassword(length = 20): string {
+  const sets = ["abcdefghijkmnopqrstuvwxyz", "ABCDEFGHJKLMNPQRSTUVWXYZ", "23456789", "!#$%&*+-=?@_"];
+  const all = sets.join("");
+  for (;;) {
+    const out = Array.from({ length }, () => all[secureIndex(all.length)]).join("");
+    // Que tenga de todo: hay servicios que lo exigen.
+    if (sets.every((s) => [...out].some((c) => s.includes(c)))) return out;
+  }
+}
+
 /** Bits de entropía aproximados de una contraseña generada con {@link generatePassphrase}. */
 export function passphraseEntropy(words = 4): number {
   return Math.log2(WORDS.length) * words + Math.log2(100);

@@ -13,9 +13,12 @@ interface Props {
   onSaved: (msg: string) => void;
   /** Etiquetas que ya usan otros clientes, para autocompletar. */
   allTags: string[];
+  /** Crear el fichero a partir de la plantilla de Ajustes. */
+  onFromTemplate?: () => void;
 }
 
-export function VaultForm({ vault, onClose, onSaved, allTags }: Props) {
+export function VaultForm({ vault, onClose, onSaved, allTags, onFromTemplate }: Props) {
+  const [hasTemplate, setHasTemplate] = useState(false);
   const t = useT();
   const [client, setClient] = useState(vault?.client ?? "");
   const [path, setPath] = useState(vault?.path ?? "");
@@ -34,6 +37,7 @@ export function VaultForm({ vault, onClose, onSaved, allTags }: Props) {
   useEffect(() => {
     api.getSettings().then((s) => {
       setDefaultKeyfile(s.defaultKeyfile);
+      setHasTemplate(!!s.template);
       if (!vault && s.defaultKeyfile) setKeyfile((k) => k || s.defaultKeyfile!);
     });
   }, [vault]);
@@ -105,6 +109,11 @@ export function VaultForm({ vault, onClose, onSaved, allTags }: Props) {
       footer={footer}
     >
       <form id="vault-form" onSubmit={submit} style={{ display: "contents" }}>
+        {!vault && hasTemplate && onFromTemplate && (
+          <button type="button" className="btn btn-secondary" onClick={onFromTemplate}>
+            <IconPlus className="s16" /> {t("template.button")}
+          </button>
+        )}
         <div className="field">
           <label className="label" htmlFor="v-client">{t("form.client")}</label>
           <div className="input"><input id="v-client" className="input-el" autoFocus value={client} onChange={(e) => setClient(e.target.value)} /></div>

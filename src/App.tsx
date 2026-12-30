@@ -13,10 +13,13 @@ import { UnlockScreen } from "./components/UnlockScreen";
 import { OpenState, VaultList } from "./components/VaultList";
 import { VaultBrowser } from "./components/VaultBrowser";
 import { VaultForm } from "./components/VaultForm";
+import { TemplateDialog } from "./components/TemplateDialog";
 import { ScanDialog } from "./components/ScanDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Bar, Level, LogLine, LogPanel, now, pad2, StatusLine, ToastItem, Toasts, useCountdown } from "./components/Console";
 import { IconX } from "./components/Icons";
+import { Modal } from "./components/Modal";
+import { Alert } from "./components/ui";
 
 const AUTO_LOCK_MS = 5 * 60 * 1000;
 const MIN_OPENING_MS = 900; // que la animación de apertura se perciba aunque el lanzamiento sea instantáneo
@@ -25,7 +28,7 @@ const DONE_MS = 2200; // «ABIERTO ✓» y vuelta a normal
 const norm = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
-type Dialog = null | { kind: "form"; vault: Vault | null } | { kind: "scan"; rescan?: string } | { kind: "settings" } | { kind: "sync"; report: SyncReport } | { kind: "watch" } | { kind: "update"; release: Release };
+type Dialog = null | { kind: "form"; vault: Vault | null } | { kind: "scan"; rescan?: string } | { kind: "settings" } | { kind: "template" } | { kind: "sync"; report: SyncReport } | { kind: "watch" } | { kind: "update"; release: Release };
 
 const Shell = ({ path, children }: { path: string; children: React.ReactNode }) => (
   <div className="win app-win">
@@ -66,6 +69,7 @@ export default function App() {
   // KeePassXC con ruta configurada (si no, se detecta al abrir).
   const [kpConfigured, setKpConfigured] = useState<boolean | null>(null);
   // Vault que se está navegando dentro de la app (en vez de abrirlo en KeePassXC).
+  const [restore, setRestore] = useState<Vault | null>(null); // vault que no abre y tiene `.bak`
   const [browse, setBrowse] = useState<{ vault: Vault; tree: VaultTree } | null>(null);
   const deferred = useDeferredValue(query);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -222,6 +226,7 @@ export default function App() {
     setCursor(0);
     setDialog(null);
     setOpening(null);
+    setRestore(null);
     setBrowse(null); // Rust ya ha cerrado el vault; aquí se descarta lo que la interfaz tenía
     setToasts([]);
     setLog([]);
@@ -379,6 +384,9 @@ export default function App() {
       setBrowse({ vault: v, tree });
     } catch (e) {
       showToast(errMsg(e), "error");
+      // Si el fichero no abre y hay una copia de antes del último cambio, se ofrece recuperarla.
+      const code = (e as { code?: string }).code;
+      if ((code === "vaultCorrupt" || code === "vaultWrongKey") && (await api.hasBackup(v.id).catch(() => false))) setRestore(v);
     } finally {
       setOpening(null);
       refresh();
@@ -498,6 +506,7 @@ export default function App() {
             open(v);
           }}
           notify={showToast}
+          onTree={(tree) => setBrowse((b) => b && { ...b, tree })}
         />
         {statusLine("vault")}
         <Toasts items={toasts} onClose={closeToast} />
@@ -579,7 +588,20 @@ export default function App() {
       </div>
       {statusLine("vaults")}
 
-      {dialog?.kind === "form" && <VaultForm vault={dialog.vault} onClose={() => setDialog(null)} onSaved={saved} allTags={allTags} />}
+      {dialog?.kind === "form" && (
+        <VaultForm vault={dialog.vault} onClose={() => setDialog(null)} onSaved={saved} allTags={allTags} onFromTemplate={() => setDialog({ kind: "template" })} />
+      )}
+      {dialog?.kind === "template" && (
+        <TemplateDialog
+          onClose={() => setDialog(null)}
+          onCreated={async (vault) => {
+            await refresh();
+            showToast(translate("template.created", { name: vault.client }));
+            // La copia tiene la contraseña de la plantilla: se abre su ficha para guardarla.
+            setDialog({ kind: "form", vault });
+          }}
+        />
+      )}
       {dialog?.kind === "scan" && (
         <ScanDialog
           rescan={dialog.rescan}
@@ -633,6 +655,30 @@ export default function App() {
         />
       )}
 
+      {restore && (
+        <Modal
+          title={t("restore.title")}
+          onClose={() => setRestore(null)}
+          footer={
+            <>
+              <span className="grow" />
+              <button className="btn btn-ghost" autoFocus onClick={() => setRestore(null)}>{t("common.cancel")}</button>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  const v = restore;
+                  setRestore(null);
+                  api.restoreBackup(v.id).then(() => showToast(translate("restore.done"))).catch((e) => showToast(errMsg(e), "error"));
+                }}
+              >
+                {t("restore.go")}
+              </button>
+            </>
+          }
+        >
+          <Alert kind="warn">{t("restore.text", { name: restore.client })}</Alert>
+        </Modal>
+      )}
       <Toasts items={toasts} onClose={closeToast} />
     </Shell>
   );

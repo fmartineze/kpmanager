@@ -29,13 +29,14 @@ If you work with many clients and keep each one's credentials in its own KeePass
 
 **KP Manager** gathers all those vaults into a single list. Search for the client, press **Enter** and browse its vault from the app itself (or **Shift + Enter** to open it in KeePassXC, already unlocked).
 
-> KP Manager **does not store your website passwords**: they stay in your `.kdbx` files. It only remembers where each vault is and, if you want, the password and keyfile used to open it, and it stores all of that encrypted. When you browse a vault it reads it **read-only** and in memory; it never writes to the file.
+> KP Manager **does not store your website passwords**: they stay in your `.kdbx` files. It only remembers where each vault is and, if you want, the password and keyfile used to open it, and it stores all of that encrypted. When you browse a vault it reads it in memory; it only writes to the file when **you save a change** (see [Editing and adding](#editing-and-adding)).
 
 ## Features
 
 - 🔎 **Instant search** as you type, ignoring case and accents.
 - ⌨️ **Keyboard-first:** type, ↑↓ arrows and **Enter** to open.
-- 🗂️ **Browse the vault without opening KeePassXC:** groups, entries with their icons, search, copy username/password/TOTP code, notes in **Markdown** and **attachment** download. Read-only.
+- 🗂️ **Browse the vault without opening KeePassXC:** groups, entries with their icons, search, copy username/password/TOTP code, notes in **Markdown** and **attachment** download.
+- ✏️ **Edit and add:** new entries and folders, a password generator and TOTP codes **read from the QR on your screen**, with a compatibility check and a `.bak` copy.
 - 🖥️ **SSH and Remote Desktop with one key** from an entry's address (console or PuTTY), with optional ports in custom fields.
 - 📤 **Report to share:** copies as text the credentials of one entry, or of the ones you pick in a folder, to paste into a secret-sharing tool with expiring links (Password Pusher and the like). With security warnings; it never reaches the Windows history and the clipboard clears itself.
 - 📦 **Export to a new `.kdbx`:** a whole folder (with everything in it) or a single entry, to its own independent file protected with a password you choose, with memorable-password suggestions.
@@ -83,11 +84,27 @@ Linux and macOS are not available yet; the code is prepared for them and they wi
 
 Type part of the client's name and press **Enter** (or click its row): the vault opens **inside the app**, with its groups and entries. If the client has no saved password or keyfile, it opens in KeePassXC directly. With **Shift + Enter** (or the "Open in KeePassXC" button inside the vault) it always opens in KeePassXC, already unlocked.
 
-Inside the vault: `↑` `↓` and **Enter** to move and open, **Backspace** to go up a level and **Esc** to return to the client list (there is also a home button). Search covers both folders and entries. Entries without a title show their username. From an entry (or from a folder, choosing which ones) you can generate a **report to share**: a warning reminds you to send it with an expiring-link secret tool, not by email or chat. On each entry you can **copy** the username, password, one-time code (TOTP) or notes, **show** the password for a few seconds, open the address (you see the real link first) and **save attachments**. Notes are read as **Markdown** (you can switch to plain text). It is read-only: to edit, open the vault in KeePassXC.
+Inside the vault: `↑` `↓` and **Enter** to move and open, **Backspace** to go up a level and **Esc** to return to the client list (there is also a home button). Search covers both folders and entries. Entries without a title show their username. From an entry (or from a folder, choosing which ones) you can generate a **report to share**: a warning reminds you to send it with an expiring-link secret tool, not by email or chat. On each entry you can **copy** the username, password, one-time code (TOTP) or notes, **show** the password for a few seconds, open the address (you see the real link first) and **save attachments**. Notes are read as **Markdown** (you can switch to plain text). To move, rename folders or manage attachments, open the vault in KeePassXC.
 
 You can also **export** a whole folder (with everything in it) or a single entry to a new, independent `.kdbx` file: you're asked for a password to protect it (with memorable-password suggestions to pick from), separate from this vault's own.
 
 **Inside an entry** the keyboard works too: `↑` `↓` move through the fields and a line at the bottom shows the available actions. With a field highlighted, **C** copies it and **V** shows or hides the password; **Enter** opens the notes expanded (Markdown or text) or, on the address, opens the link; **Shift + Enter** opens the vault in KeePassXC.
+
+#### New vaults from a template
+
+Pick a `.kdbx` as template in **Settings → Vaults**. Then, in **Add vault → Create from template**, give a name and a folder: it is copied (never overwriting), added to the list and its form opens so you can save the password, which is the template's.
+
+#### Editing and adding
+
+Inside a vault you have **New entry** (`Shift + N`) and **New folder** (`Shift + F`) at the bottom of the list, and **Edit** (`F2`) on each entry. Save with `Ctrl + S`.
+
+- **One-time code:** “Read QR from screen” hides the window for a moment, looks for the QR on every monitor and shows the service, account and current code for you to confirm. The capture never goes through the clipboard or the disk. You can also type the key. HOTP and the Google Authenticator “export accounts” QR are not supported.
+- **History:** each edit keeps the previous version in the entry, within the vault's limits. With **History** (`H`), at the bottom of the entry, you can view the versions, copy their data and **restore** one; the current one goes into the history, so it can be undone. Attachments are not restored.
+- **Only when it is safe:** on opening a vault the app saves it *in memory* and compares it with the original. If anything would be lost, or the format is older than KDBX 4, it stays **read-only** and says why. A KDBX 4.0 file becomes 4.1 on its first save.
+- **Previous copy:** before the first change of each opening, `name.kdbx.bak` is created next to the vault (it is not detected as a vault). If the file stops opening, the app offers to restore it and keeps the damaged one as `.damaged`. The copy holds the earlier passwords and, if the folder is synced, it is synced too.
+- **Deleting:** entries and empty folders (`Del`), confirmed with the master password or Windows Hello. They go to the vault's recycle bin; if it is disabled, they are removed for good.
+- **Recycle bin:** the last folder of the top level; there you can view what was deleted, **restore** it to its folder, delete it permanently or empty the bin (the last two ask for the same confirmation).
+- **No overwriting:** if the file changed since you opened it, nothing is saved, and if KeePassXC has it open you are warned first.
 
 #### Connecting by SSH or Remote Desktop
 
@@ -182,11 +199,11 @@ In **Settings → General → Startup** you can make KP Manager start with the s
 - **Encryption:** your master password is turned into a key with **Argon2id** and everything is encrypted with **XChaCha20-Poly1305**. Nothing is stored in clear text.
 - **Passwords sent to KeePassXC:** they travel through the process's standard input, **never** on the command line, where any program could see them.
 - **Windows Hello:** the master password is stored encrypted with a key that only Windows hands over after you authenticate with Hello. Copying the app's files is not enough to open it.
-- **Your `.kdbx` files are never modified.** Browsing a vault reads it read-only; the decrypted content lives only in memory and is discarded when you go back, when you lock, when the window is hidden (if enabled) or after 5 minutes of inactivity.
+- **Your `.kdbx` files only change when you save.** The app writes to a temporary file, checks it by reopening it and only then replaces the original. The decrypted content lives only in memory and is discarded when you go back, when you lock, when the window is hidden (if enabled) or after 5 minutes of inactivity.
 - **Passwords do not reach the interface** unless you press "Show" (and they hide again after 10 s). **Copying** is done from the app's core, the TOTP seed never leaves it, and the clipboard clears itself (15 s by default) **only if it still holds what was copied**. On Windows it never reaches the history (Win+V) or the cloud clipboard.
 - **Vaults are treated as untrusted content.** Markdown notes are sanitized (no HTML, images, scripts or styles); links show their real address before opening and only `http`, `https` and `mailto` are opened; icons are validated; attachments are saved with a sanitized name, at a location you choose and marked as downloaded from the Internet; and a `.kdbx` that declares an absurd key derivation is rejected before it uses any memory.
 - **Screenshots:** the KP Manager window is excluded from screenshots and screen sharing (can be turned off in **Settings → Security**).
-- **Known limits:** as with any application, a memory dump or the Windows page file could contain decrypted data while the vault is open. Not supported yet: YubiKey (challenge-response) keys or editing the vault.
+- **Known limits:** as with any application, a memory dump or the Windows page file could contain decrypted data while the vault is open. Not supported yet: YubiKey (challenge-response) keys or moving entries or managing attachments.
 - **No accounts and no telemetry.** The only internet connection is an anonymous request to GitHub to see whether a new version exists; it sends none of your data and can be turned off in **Settings → About → Updates**.
 
 Where it stores its data (in `%APPDATA%\kpmanager\KPManager\config`):
